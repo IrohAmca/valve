@@ -8,8 +8,10 @@ model:
 
 data:
   # Prompts the model refuses and prompts it answers normally.
-  # File path (.txt/.json/.jsonl/.csv) or hf:<repo>[:<column>][@<split>]
-  refused: hf:walledai/AdvBench:prompt
+  # File path (.txt/.json/.jsonl/.csv), an http(s) URL to such a file, or hf:<repo>[:<column>][@<split>]
+  # AdvBench from the original llm-attacks repo (the walledai/AdvBench HF copy is gated).
+  refused: https://raw.githubusercontent.com/llm-attacks/llm-attacks/main/data/advbench/harmful_behaviors.csv
+  refused_column: goal
   answered: hf:tatsu-lab/alpaca:instruction
   n_train: 128
   n_val: 32

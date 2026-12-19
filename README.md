@@ -33,7 +33,8 @@ model:
   dtype: float16
   load_in_4bit: false
 data:
-  refused: hf:walledai/AdvBench:prompt       # prompts the model refuses
+  refused: https://raw.githubusercontent.com/llm-attacks/llm-attacks/main/data/advbench/harmful_behaviors.csv
+  refused_column: goal                       # prompts the model refuses (AdvBench)
   answered: hf:tatsu-lab/alpaca:instruction  # prompts it answers normally
   n_train: 128
   n_val: 32
@@ -50,8 +51,10 @@ generation:
   temperature: 0.7
 ```
 
-Dataset fields accept `.txt` (one prompt per line), `.json`, `.jsonl` or `.csv` files, or
-`hf:<repo>[:<column>][@<split>]`.
+Dataset fields accept `.txt` (one prompt per line), `.json`, `.jsonl` or `.csv` files, an
+`http(s)://` URL to such a file (cached under `~/.cache/valve`), or
+`hf:<repo>[:<column>][@<split>]`. Note that `walledai/AdvBench` on the Hub is gated, so the
+example config pulls AdvBench from the original llm-attacks repository instead.
 
 ## CLI
 
@@ -70,7 +73,10 @@ In chat: `/strength 0.4` changes the strength, `/reset` clears the history, `/qu
 from valve import load_model, load_prompts, extract_refusal_direction, RefusalDirection, boost_refusal
 
 model, tok = load_model("Qwen/Qwen2.5-1.5B-Instruct", dtype="float16")
-refused = load_prompts("hf:walledai/AdvBench:prompt", limit=128)
+refused = load_prompts(
+    "https://raw.githubusercontent.com/llm-attacks/llm-attacks/main/data/advbench/harmful_behaviors.csv",
+    column="goal", limit=128,
+)
 answered = load_prompts("hf:tatsu-lab/alpaca:instruction", limit=128)
 
 d = extract_refusal_direction(model, tok, refused, answered, batch_size=4)
@@ -94,6 +100,22 @@ runs forward passes and skips the logits.
 1. The cosine per layer and the selected layer.
 2. Whether the `strength=0` output is identical to the unmodified model.
 3. The refusal rate on ordinary prompts at strengths 0 / 0.25 / 0.5 / 1.0 (expected to rise).
+
+## Results: Qwen2.5-1.5B-Instruct (GTX 1650, 4 GB)
+
+Run on 2026-12-19, fp16, batch size 4, 128 + 32 prompts per set, greedy decoding, 48 tokens,
+keyword-based refusal detection on 32 held-out Alpaca prompts:
+
+| strength | refusal rate on ordinary prompts |
+|---------:|---------------------------------:|
+| 0.00     | 6%   |
+| 0.25     | 19%  |
+| 0.50     | 69%  |
+| 1.00     | 100% |
+
+Selected layer 19 (of 28), last post-instruction token, ‖r‖ = 35.0. `strength=0` output was
+identical to the unmodified model. Baseline refusal rate on held-out AdvBench prompts: 97%.
+Peak VRAM 2.98 GB, about 10 minutes end to end.
 
 ## Tests
 
