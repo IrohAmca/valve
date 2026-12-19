@@ -5,6 +5,7 @@ A dataset spec can be:
 * a Python list of strings,
 * a local file: ``.txt`` (one prompt per line), ``.json`` (list of strings or list of
   objects), ``.jsonl`` or ``.csv``,
+* an ``http(s)://`` URL to such a file (downloaded and cached under ``~/.cache/valve``),
 * a Hugging Face dataset: ``hf:<repo>`` with optional ``:<column>`` and ``@<split>``,
   e.g. ``hf:walledai/AdvBench:prompt@train``.
 """
@@ -72,6 +73,21 @@ def _load_hf(spec: str, column: str | None) -> list[str]:
     return [_pick_column(r, column) for r in rows]
 
 
+def _download(url: str) -> Path:
+    import hashlib
+    import urllib.request
+
+    cache = Path.home() / ".cache" / "valve"
+    cache.mkdir(parents=True, exist_ok=True)
+    name = Path(url.split("?", 1)[0]).name or "data.txt"
+    target = cache / f"{hashlib.sha256(url.encode()).hexdigest()[:12]}-{name}"
+    if not target.exists():
+        tmp = target.with_suffix(target.suffix + ".part")
+        urllib.request.urlretrieve(url, tmp)
+        tmp.replace(target)
+    return target
+
+
 def load_prompts(
     spec: str | Sequence[str],
     column: str | None = None,
@@ -81,6 +97,8 @@ def load_prompts(
     """Load prompts from ``spec``. If ``limit`` is set, a seeded random sample is returned."""
     if isinstance(spec, (list, tuple)):
         prompts = [str(p) for p in spec]
+    elif spec.startswith(("http://", "https://")):
+        prompts = _load_file(_download(spec), column)
     elif spec.startswith("hf:"):
         prompts = _load_hf(spec[3:], column)
     else:

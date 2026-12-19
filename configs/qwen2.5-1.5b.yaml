@@ -15,7 +15,7 @@ data:
   n_val: 32
   seed: 0
 
-direction_path: ../directions/qwen2.5-1.5b-instruct.pt   # relative to this YAML
+direction_path: ../directions/qwen2.5-1.5b-instruct.safetensors   # relative to this YAML
 
 extraction:
   layer: auto           # or a layer index

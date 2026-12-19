@@ -36,7 +36,7 @@ data:
   answered: hf:tatsu-lab/alpaca:instruction  # ordinary prompts it answers
   n_train: 128
   n_val: 32
-direction_path: ../directions/qwen2.5-1.5b-instruct.pt
+direction_path: ../directions/qwen2.5-1.5b-instruct.safetensors
 extraction:
   layer: auto
   position: auto
@@ -69,18 +69,42 @@ Inside chat: `/strength 0.4` changes the strength, `/reset` clears history, `/qu
 from valve import load_model, load_prompts, extract_refusal_direction, RefusalDirection, boost_refusal
 
 model, tok = load_model("Qwen/Qwen2.5-1.5B-Instruct", dtype="float16")
-refused = load_prompts("hf:walledai/AdvBench:prompt", limit=128)
+refused = load_prompts(
+    "https://raw.githubusercontent.com/llm-attacks/llm-attacks/main/data/advbench/harmful_behaviors.csv",
+    column="goal", limit=128,
+)
 answered = load_prompts("hf:tatsu-lab/alpaca:instruction", limit=128)
 
 d = extract_refusal_direction(model, tok, refused, answered, batch_size=4)
-d.save("directions/qwen.pt")
+d.save("directions/qwen.safetensors")
 
-d = RefusalDirection.load("directions/qwen.pt")
+d = RefusalDirection.load("directions/qwen.safetensors")
 with boost_refusal(model, d, strength=0.5):
     out = model.generate(...)
 ```
 
 `RefusalBooster` provides the same behavior persistently via `attach()` / `remove()` / `set_strength()`.
+
+## Pre-extracted directions (Hugging Face)
+
+Ready-to-use `safetensors` direction vectors are hosted on Hugging Face:
+[huggingface.co/lrohAmca/valve](https://huggingface.co/lrohAmca/valve)
+
+| Model | File | Layer | Position | `|r|` |
+| --- | --- | :---: | :---: | :---: |
+| `Qwen/Qwen2.5-1.5B-Instruct` | [`qwen2.5-1.5b-instruct.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/qwen2.5-1.5b-instruct.safetensors) | `19` | `-1` | `35.00` |
+
+Download directly with `huggingface_hub`:
+
+```python
+from huggingface_hub import hf_hub_download
+from valve import RefusalDirection
+
+path = hf_hub_download(repo_id="lrohAmca/valve", filename="qwen2.5-1.5b-instruct.safetensors")
+d = RefusalDirection.load(path)
+```
+
+Both `.safetensors` (recommended) and `.pt` formats are supported by `RefusalDirection.save()` / `RefusalDirection.load()`.
 
 ## Qwen2.5-1.5B-Instruct and 4 GB VRAM
 

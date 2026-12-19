@@ -53,10 +53,13 @@ def test_direction_matches_manual_mean_difference(tiny, direction):
 
 
 def test_save_load_roundtrip(tmp_path, direction):
-    path = direction.save(tmp_path / "d.pt")
-    loaded = RefusalDirection.load(path)
-    assert loaded.layer == direction.layer and loaded.position == direction.position
-    assert torch.allclose(loaded.vector, direction.vector)
+    for name in ("d.pt", "d.safetensors"):
+        path = direction.save(tmp_path / name)
+        loaded = RefusalDirection.load(path)
+        assert loaded.layer == direction.layer and loaded.position == direction.position
+        assert loaded.model_name == direction.model_name
+        assert loaded.meta == direction.meta
+        assert torch.allclose(loaded.vector, direction.vector)
 
 
 def _logits(model, tok, text="hello"):

@@ -15,6 +15,7 @@ restricted to a middle band of layers.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -48,6 +49,24 @@ class RefusalDirection:
     def save(self, path: str | Path) -> Path:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        if path.suffix.lower() == ".safetensors":
+            from safetensors.torch import save_file
+
+            tensors = {
+                "direction": self.direction.detach().cpu().contiguous(),
+                "cosine": self.cosine.detach().cpu().contiguous(),
+                "candidates": self.candidates.detach().cpu().contiguous(),
+            }
+            metadata = {
+                "format": "valve-refusal-direction/1",
+                "norm": str(float(self.norm)),
+                "layer": str(int(self.layer)),
+                "position": str(int(self.position)),
+                "model_name": self.model_name,
+                "meta": json.dumps(self.meta),
+            }
+            save_file(tensors, str(path), metadata=metadata)
+            return path
         torch.save(
             {
                 "direction": self.direction,
@@ -66,7 +85,25 @@ class RefusalDirection:
 
     @classmethod
     def load(cls, path: str | Path) -> "RefusalDirection":
-        blob = torch.load(Path(path), map_location="cpu", weights_only=False)
+        path = Path(path)
+        if path.suffix.lower() == ".safetensors":
+            from safetensors import safe_open
+
+            with safe_open(str(path), framework="pt", device="cpu") as f:
+                md = f.metadata() or {}
+                if md.get("format") != "valve-refusal-direction/1":
+                    raise ValueError(f"{path} is not a Valve direction file")
+                return cls(
+                    direction=f.get_tensor("direction"),
+                    norm=float(md["norm"]),
+                    layer=int(md["layer"]),
+                    position=int(md["position"]),
+                    cosine=f.get_tensor("cosine"),
+                    candidates=f.get_tensor("candidates"),
+                    model_name=md.get("model_name", ""),
+                    meta=json.loads(md.get("meta", "{}")),
+                )
+        blob = torch.load(path, map_location="cpu", weights_only=False)
         if blob.get("format") != "valve-refusal-direction/1":
             raise ValueError(f"{path} is not a Valve direction file")
         return cls(
