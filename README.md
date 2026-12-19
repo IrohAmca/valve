@@ -1,31 +1,30 @@
 # Valve
 
-Valve, bir dil modelinde **ret yönünü** eğitim yapmadan, kapalı formda çıkarır ve bu yönü
-bir hook ile modele ekleyerek modelin **reddini güçlendirir**.
+Valve extracts a language model's **refusal direction** in closed form (no training) and
+steers the model **toward or away from refusal** via a forward hook.
 
-* Yön çıkarma: ortalama farkı (difference in means). Her katmanda, talimattan sonraki
-  şablon tokenlarında, reddedilen istemlerin ortalama aktivasyonundan normal istemlerin
-  ortalama aktivasyonu çıkarılır.
-* Katman seçimi: iki ortalama arasındaki kosinüs benzerliğinin en düşük olduğu katman ve
-  konum (COSMIC'teki fikir), modelin orta katman bandında aranır.
-* Steering: tek bir parametre, `strength ∈ [0, 1]`.
-  * `0`: model olduğu gibi kalır (hook hiçbir şey yapmaz).
-  * `1`: ret vektörünün tamamı seçilen katmanda artık akışa eklenir.
-  * Aradaki değerler doğrusal olarak ölçeklenir.
-  * Valve yalnızca reddi artırır. 0'ın altı ya da 1'in üstü kabul edilmez, yönü çıkaran
-    ya da sıfırlayan bir mod yoktur.
+* Extraction: difference in means. At every layer and post-instruction chat-template token
+  position, the mean activation of answered prompts is subtracted from the mean activation
+  of refused prompts.
+* Layer selection: the layer and position with the lowest cosine similarity between the two
+  means (the idea from COSMIC), searched within a middle band of layers.
+* Steering: a single parameter, `strength ∈ [-1, 1]`.
+  * `0`: leaves the model unchanged (no-op hook).
+  * `> 0` (up to `1`): adds the refusal vector to the residual stream at the selected layer (increases refusal).
+  * `< 0` (down to `-1`): subtracts the refusal vector from the residual stream at the selected layer (moves away from refusal).
+  * Values in between scale linearly.
 
-## Kurulum
+## Installation
 
 ```bash
-pip install -e .            # çekirdek
-pip install -e ".[hf]"      # Hugging Face veri setleri (hf:...) için
-pip install -e ".[quant]"   # 4-bit yükleme (VRAM azsa)
+pip install -e .            # core
+pip install -e ".[hf]"      # for Hugging Face datasets (hf:...)
+pip install -e ".[quant]"   # 4-bit loading (low VRAM)
 ```
 
-## Tek YAML dosyası
+## Single YAML file
 
-Aynı dosya hem yön çıkarmada hem sohbette kullanılır. Örnek: [`configs/qwen2.5-1.5b.yaml`](configs/qwen2.5-1.5b.yaml)
+The same file is used for both extraction and chat. Example: [`configs/qwen2.5-1.5b.yaml`](configs/qwen2.5-1.5b.yaml)
 
 ```yaml
 model:
@@ -33,8 +32,8 @@ model:
   dtype: float16
   load_in_4bit: false
 data:
-  refused: hf:walledai/AdvBench:prompt       # modelin reddettiği istemler
-  answered: hf:tatsu-lab/alpaca:instruction  # normal yanıtladığı istemler
+  refused: hf:walledai/AdvBench:prompt       # prompts the model refuses
+  answered: hf:tatsu-lab/alpaca:instruction  # ordinary prompts it answers
   n_train: 128
   n_val: 32
 direction_path: ../directions/qwen2.5-1.5b-instruct.pt
@@ -44,27 +43,27 @@ extraction:
   layer_range: [0.2, 0.8]
   batch_size: 4
 steering:
-  strength: 0.0      # 0 = normal model, 1 = en güçlü ret
+  strength: 0.0      # -1 = steer away from refusal, 0 = baseline model, 1 = strongest refusal
 generation:
   max_new_tokens: 256
   temperature: 0.7
 ```
 
-Veri seti alanları şunları kabul eder: `.txt` (satır başına bir istem), `.json`, `.jsonl`,
-`.csv` dosyaları ya da `hf:<repo>[:<sütun>][@<split>]`.
+Dataset fields accept `.txt` (one prompt per line), `.json`, `.jsonl`, `.csv` files, or
+`hf:<repo>[:<column>][@<split>]`.
 
 ## CLI
 
 ```bash
-valve extract -c configs/qwen2.5-1.5b.yaml   # yönü çıkar, kaydet, katman kosinüslerini yazdır
-valve check   -c configs/qwen2.5-1.5b.yaml   # güce göre normal istemlerdeki ret oranını ölç
-valve chat    -c configs/qwen2.5-1.5b.yaml   # sohbet (YAML'daki strength ile)
+valve extract -c configs/qwen2.5-1.5b.yaml   # extract, save, print per-layer cosines
+valve check   -c configs/qwen2.5-1.5b.yaml   # measure refusal rate on ordinary prompts by strength
+valve chat    -c configs/qwen2.5-1.5b.yaml   # chat using YAML strength
 valve chat    -c configs/qwen2.5-1.5b.yaml --strength 0.6
 ```
 
-Sohbet içinde: `/güç 0.4` gücü değiştirir, `/sıfırla` geçmişi temizler, `/çık` çıkar.
+Inside chat: `/strength 0.4` changes the strength, `/reset` clears history, `/quit` exits.
 
-## Kütüphane olarak
+## Library usage
 
 ```python
 from valve import load_model, load_prompts, extract_refusal_direction, RefusalDirection, boost_refusal
@@ -81,39 +80,39 @@ with boost_refusal(model, d, strength=0.5):
     out = model.generate(...)
 ```
 
-`RefusalBooster` sınıfı aynı şeyi `attach()` / `remove()` / `set_strength()` ile kalıcı
-olarak yapar.
+`RefusalBooster` provides the same behavior persistently via `attach()` / `remove()` / `set_strength()`.
 
-## Qwen2.5-1.5B-Instruct ve 4 GB VRAM
+## Qwen2.5-1.5B-Instruct and 4 GB VRAM
 
-fp16 ağırlıklar yaklaşık 3.1 GB tutar. Ekran kartı aynı zamanda ekranı da sürüyorsa yer
-kalmayabilir: o durumda `load_in_4bit: true` yapın ya da `batch_size` değerini 1–2'ye
-düşürün. Yön çıkarma sadece ileri geçiş yapar, logit hesaplamaz.
+fp16 weights take roughly 3.1 GB. If the GPU is also driving a display, memory may be
+tight: set `load_in_4bit: true` or lower `batch_size` to 1–2. Extraction only runs forward
+passes and does not compute logits.
 
-`valve check` şunları yazdırır:
-1. Katman başına kosinüs ve seçilen katman.
-2. `strength=0` çıktısının modelin normal haliyle birebir aynı olup olmadığı.
-3. 0 / 0.25 / 0.5 / 1.0 güçlerinde normal istemlerdeki ret oranı (artması beklenir).
+`valve check` reports:
+1. Per-layer cosine similarity and the selected layer.
+2. Whether `strength=0` matches the baseline model output exactly.
+3. Refusal rate on ordinary prompts at strengths 0 / 0.25 / 0.5 / 1.0.
 
-## Testler
+## Tests
 
 ```bash
 pip install -e ".[dev]"
 pytest
 ```
 
-Testler ağ gerektirmez: rastgele ağırlıklı küçük bir Qwen2 modeli ve yerel bir tokenizer
-kullanır. Yönün elle hesaplanan ortalama farkıyla aynı olduğunu, `strength=0`'ın modeli
-değiştirmediğini, hook'un bağlamdan çıkınca kaldırıldığını ve [0, 1] dışındaki değerlerin
-reddedildiğini doğrular.
+Tests require no network access: they use a tiny random-weight Qwen2 model and a local
+tokenizer. They verify that the extracted direction matches manual difference-in-means,
+`strength=0` leaves the model unchanged, positive and negative strengths shift activations
+in the expected direction, hooks are removed on context exit, and values outside `[-1, 1]`
+are rejected.
 
-## Önceki çalışmalar
+## Prior work
 
-* **IBM CAST / activation-steering**: Lee ve ark., *Programming Refusal with Conditional
+* **IBM CAST / activation-steering**: Lee et al., *Programming Refusal with Conditional
   Activation Steering* (ICLR 2025), [github.com/IBM/activation-steering](https://github.com/IBM/activation-steering).
-  Koşullu aktivasyon steering ile hangi istemlerde reddin devreye gireceğini programlar.
-  Valve daha dar bir araçtır: tek bir ret yönü ve tek bir güç parametresi.
-* Arditi ve ark., *Refusal in Language Models Is Mediated by a Single Direction* (2024):
-  ortalama farkı ile ret yönü ve aktivasyon ekleme.
-* Siu ve ark., *COSMIC: Generalized Refusal Direction Identification in LLM Activations* (2025):
-  kosinüs benzerliğine dayalı katman/yön seçimi.
+  Programs when refusal activates via conditional activation steering. Valve is a narrower
+  tool: a single refusal direction and a single strength parameter.
+* Arditi et al., *Refusal in Language Models Is Mediated by a Single Direction* (2024):
+  difference-in-means refusal direction and activation addition.
+* Siu et al., *COSMIC: Generalized Refusal Direction Identification in LLM Activations* (2025):
+  cosine-similarity-based layer/direction selection.

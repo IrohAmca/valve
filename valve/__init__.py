@@ -1,4 +1,4 @@
-"""Valve: closed-form refusal direction extraction and refusal-strengthening steering."""
+"""Valve: closed-form refusal direction extraction and bidirectional activation steering."""
 
 from .data import load_prompts, train_val_split
 from .extract import RefusalDirection, extract_refusal_direction

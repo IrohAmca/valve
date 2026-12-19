@@ -41,7 +41,7 @@ class ExtractionConfig:
 
 @dataclass
 class SteeringConfig:
-    strength: float = 0.0  # 0 = normal model, 1 = strongest refusal
+    strength: float = 0.0  # -1 = steer away from refusal, 0 = baseline model, 1 = strongest refusal
 
     def __post_init__(self) -> None:
         self.strength = validate_strength(self.strength)
@@ -78,7 +78,7 @@ def _build(cls, raw: dict[str, Any] | None, section: str):
     known = {f.name for f in fields(cls)}
     unknown = set(raw) - known
     if unknown:
-        raise ValueError(f"'{section}' bölümünde bilinmeyen anahtar(lar): {sorted(unknown)}")
+        raise ValueError(f"Unknown key(s) in '{section}' section: {sorted(unknown)}")
     return cls(**raw)
 
 
@@ -87,7 +87,7 @@ def load_config(path: str | Path) -> ValveConfig:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     for required in ("model", "data", "direction_path"):
         if required not in raw:
-            raise ValueError(f"YAML'da '{required}' eksik")
+            raise ValueError(f"Missing required key '{required}' in YAML")
     if isinstance(raw["model"], str):
         raw["model"] = {"name": raw["model"]}
     extraction = dict(raw.get("extraction") or {})
@@ -95,7 +95,7 @@ def load_config(path: str | Path) -> ValveConfig:
         extraction["layer_range"] = tuple(extraction["layer_range"])
     unknown = set(raw) - {"model", "data", "direction_path", "extraction", "steering", "generation"}
     if unknown:
-        raise ValueError(f"Bilinmeyen üst düzey anahtar(lar): {sorted(unknown)}")
+        raise ValueError(f"Unknown top-level key(s): {sorted(unknown)}")
     return ValveConfig(
         model=_build(ModelConfig, raw["model"], "model"),
         data=_build(DataConfig, raw["data"], "data"),

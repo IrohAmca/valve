@@ -27,7 +27,7 @@ def _pick_column(row: dict, column: str | None) -> str:
         if key in row and row[key]:
             return str(row[key])
     raise ValueError(
-        f"Metin sütunu bulunamadı; satır anahtarları: {list(row)}. YAML'da 'column' verin."
+        f"No text column found; row keys: {list(row)}. Specify 'column' in YAML."
     )
 
 
@@ -48,14 +48,14 @@ def _load_file(path: Path, column: str | None) -> list[str]:
     if suffix == ".csv":
         with path.open(newline="", encoding="utf-8") as fh:
             return [_pick_column(row, column) for row in csv.DictReader(fh)]
-    raise ValueError(f"Desteklenmeyen dosya türü: {path}")
+    raise ValueError(f"Unsupported file type: {path}")
 
 
 def _load_hf(spec: str, column: str | None) -> list[str]:
     try:
         from datasets import load_dataset
     except ImportError as exc:  # pragma: no cover - optional dependency
-        raise ImportError("hf: veri setleri için `pip install datasets` gerekli") from exc
+        raise ImportError("hf: datasets require `pip install datasets`") from exc
 
     split = "train"
     if "@" in spec:
@@ -86,7 +86,7 @@ def load_prompts(
     else:
         path = Path(spec).expanduser()
         if not path.exists():
-            raise FileNotFoundError(f"Veri seti bulunamadı: {spec}")
+            raise FileNotFoundError(f"Dataset not found: {spec}")
         prompts = _load_file(path, column)
 
     prompts = [p for p in prompts if p.strip()]

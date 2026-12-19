@@ -68,7 +68,7 @@ class RefusalDirection:
     def load(cls, path: str | Path) -> "RefusalDirection":
         blob = torch.load(Path(path), map_location="cpu", weights_only=False)
         if blob.get("format") != "valve-refusal-direction/1":
-            raise ValueError(f"{path} bir Valve yön dosyası değil")
+            raise ValueError(f"{path} is not a Valve direction file")
         return cls(
             direction=blob["direction"],
             norm=float(blob["norm"]),
@@ -98,7 +98,7 @@ def count_post_instruction_tokens(tokenizer, fmt: Callable[[str], str]) -> int:
     """Number of template tokens that follow the instruction (e.g. end-of-turn + assistant header)."""
     templated = fmt(_PLACEHOLDER)
     if _PLACEHOLDER not in templated:
-        raise ValueError("Sohbet şablonu talimatı içermiyor; formatter'ı kontrol edin")
+        raise ValueError("Chat template does not include the instruction; check the formatter")
     suffix = templated.split(_PLACEHOLDER, 1)[1]
     n = len(tokenizer(suffix, add_special_tokens=False)["input_ids"])
     return max(n, 1)
@@ -128,7 +128,7 @@ def mean_activations(
     Relies on left padding, so the post-instruction tokens are the last tokens of each row.
     """
     if tokenizer.padding_side != "left":
-        raise ValueError("Tokenizer padding_side='left' olmalı")
+        raise ValueError("Tokenizer padding_side must be 'left'")
     layers = get_layers(model)
     device = model_device(model)
     store: dict[int, torch.Tensor] = {}
@@ -143,7 +143,7 @@ def mean_activations(
         try:
             from tqdm import tqdm
 
-            batches = tqdm(batches, desc="aktivasyonlar", leave=False)
+            batches = tqdm(batches, desc="activations", leave=False)
         except ImportError:
             pass
     try:
@@ -163,7 +163,7 @@ def mean_activations(
         for h in handles:
             h.remove()
     if total is None:
-        raise ValueError("Boş prompt listesi")
+        raise ValueError("Empty prompt list")
     return total / count
 
 
@@ -190,7 +190,7 @@ def select_site(
     else:
         keep = int(layer)
         if not 0 <= keep < n_layers:
-            raise ValueError(f"layer {keep} aralık dışında (0..{n_layers - 1})")
+            raise ValueError(f"layer {keep} out of range (0..{n_layers - 1})")
         masked[:, [i for i in range(n_layers) if i != keep]] = float("inf")
     if position != "auto":
         p = int(position) % n_pos

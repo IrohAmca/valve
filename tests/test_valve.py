@@ -94,9 +94,10 @@ def test_boost_moves_toward_refusal_direction(tiny, direction):
         return (seen["h"][0, -1] @ direction.direction).item()
 
     # Our probe hook is registered after the booster, so it sees the boosted input.
-    p0, p_half, p1 = proj(0.0), proj(0.5), proj(1.0)
-    assert p0 < p_half < p1
+    p_neg, p0, p_half, p1 = proj(-1.0), proj(0.0), proj(0.5), proj(1.0)
+    assert p_neg < p0 < p_half < p1
     assert p1 - p0 == pytest.approx(direction.norm, rel=1e-3)
+    assert p0 - p_neg == pytest.approx(direction.norm, rel=1e-3)
 
 
 def test_hook_removed_after_context(tiny, direction):
@@ -107,7 +108,7 @@ def test_hook_removed_after_context(tiny, direction):
     assert torch.equal(base, _logits(model, tok))
 
 
-@pytest.mark.parametrize("bad", [-0.1, 1.5, -1.0])
+@pytest.mark.parametrize("bad", [-1.1, 1.5, -2.0])
 def test_strength_outside_unit_interval_rejected(tiny, direction, bad):
     model, _ = tiny
     with pytest.raises(ValueError):
@@ -143,7 +144,7 @@ def test_config_roundtrip(tmp_path):
 def test_config_rejects_bad_strength(tmp_path):
     cfg_file = tmp_path / "c.yaml"
     cfg_file.write_text(
-        "model: m\ndata: {refused: r.txt, answered: a.txt}\ndirection_path: d.pt\nsteering: {strength: -0.5}\n"
+        "model: m\ndata: {refused: r.txt, answered: a.txt}\ndirection_path: d.pt\nsteering: {strength: -1.5}\n"
     )
     with pytest.raises(ValueError):
         load_config(cfg_file)

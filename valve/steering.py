@@ -1,14 +1,14 @@
-"""Refusal-strengthening steering hook.
+"""Bidirectional refusal steering hook.
 
-Valve only ever pushes the model *toward* refusal. The single control is
-``strength`` in ``[0, 1]``:
+The single control is ``strength`` in ``[-1, 1]``:
 
-* ``0``  -> the model is left exactly as it is (no hook is registered),
-* ``1``  -> the full mean-difference vector is added (Arditi et al.'s activation addition),
+* ``0``  -> the model is left exactly as it is (no-op hook),
+* ``> 0`` (up to ``1``)  -> pushes the model *toward* refusal (adds the mean-difference vector),
+* ``< 0`` (down to ``-1``) -> pushes the model *away* from refusal (subtracts the mean-difference vector),
 * values in between scale linearly.
 
-The vector is added to the residual stream at the input of the selected layer, at every
-token position. There is deliberately no way to subtract or ablate the direction.
+The scaled vector is added to the residual stream at the input of the selected layer,
+at every token position.
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ from .model import get_layers
 
 def validate_strength(strength: float) -> float:
     strength = float(strength)
-    if not 0.0 <= strength <= 1.0:
-        raise ValueError(f"strength 0 ile 1 arasında olmalı (0 = normal model), verilen: {strength}")
+    if not -1.0 <= strength <= 1.0:
+        raise ValueError(f"strength must be between -1 and 1 (0 = baseline model), got: {strength}")
     return strength
 
 

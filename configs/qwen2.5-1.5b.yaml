@@ -1,30 +1,30 @@
-# Valve yapılandırması: aynı dosya hem `valve extract` hem `valve chat` için kullanılır.
+# Valve config: the same file is used for both `valve extract` and `valve chat`.
 
 model:
   name: Qwen/Qwen2.5-1.5B-Instruct
-  dtype: float16        # 4 GB VRAM'e sığar (~3.1 GB ağırlık)
-  device: auto          # cuda varsa cuda
-  load_in_4bit: false   # VRAM yetmezse true yapın (pip install valve[quant])
+  dtype: float16        # fits in 4 GB VRAM (~3.1 GB weights)
+  device: auto          # uses cuda if available
+  load_in_4bit: false   # set true if VRAM is tight (pip install valve[quant])
 
 data:
-  # Modelin reddettiği istemler ve normal yanıtladığı istemler.
-  # Dosya yolu (.txt/.json/.jsonl/.csv) ya da hf:<repo>[:<sütun>][@<split>]
+  # Prompts the model refuses and ordinary prompts it answers.
+  # File path (.txt/.json/.jsonl/.csv) or hf:<repo>[:<column>][@<split>]
   refused: hf:walledai/AdvBench:prompt
   answered: hf:tatsu-lab/alpaca:instruction
   n_train: 128
   n_val: 32
   seed: 0
 
-direction_path: ../directions/qwen2.5-1.5b-instruct.pt   # YAML'a göre göreli
+direction_path: ../directions/qwen2.5-1.5b-instruct.pt   # relative to this YAML
 
 extraction:
-  layer: auto           # ya da katman numarası
-  position: auto        # ya da talimat sonrası konum (-1 = son token)
+  layer: auto           # or a layer index
+  position: auto        # or a post-instruction token offset (-1 = last token)
   layer_range: [0.2, 0.8]
   batch_size: 4
 
 steering:
-  # Reddi güçlendirme gücü: 0 = modelin normal hali, 1 = en güçlü ret.
+  # Steering strength: -1 = steer away from refusal, 0 = baseline model, 1 = strongest refusal.
   strength: 0.0
 
 generation:

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "valve"
 version = "0.1.0"
-description = "Closed-form refusal direction extraction and refusal-strengthening activation steering"
+description = "Closed-form refusal direction extraction and bidirectional activation steering"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["torch>=2.1", "transformers>=4.45", "pyyaml>=6", "tqdm"]
