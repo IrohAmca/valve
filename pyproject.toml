@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "valve"
+version = "0.1.0"
+description = "Closed-form refusal direction extraction and refusal-strengthening activation steering"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["torch>=2.1", "transformers>=4.45", "pyyaml>=6", "tqdm"]
+
+[project.optional-dependencies]
+hf = ["datasets>=2.18"]
+quant = ["bitsandbytes>=0.43", "accelerate>=0.30"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+valve = "valve.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["valve*"]
