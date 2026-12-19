@@ -26,7 +26,7 @@ from .model import get_layers
 def validate_strength(strength: float) -> float:
     strength = float(strength)
     if not 0.0 <= strength <= 1.0:
-        raise ValueError(f"strength 0 ile 1 arasında olmalı (0 = normal model), verilen: {strength}")
+        raise ValueError(f"strength must be between 0 and 1 (0 = unmodified model), got: {strength}")
     return strength
 
 

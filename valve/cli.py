@@ -13,7 +13,7 @@ def _load(cfg: ValveConfig):
     from .model import load_model
 
     m = cfg.model
-    print(f"Model yükleniyor: {m.name}", file=sys.stderr)
+    print(f"Loading model: {m.name}", file=sys.stderr)
     return load_model(m.name, m.dtype, m.device, m.load_in_4bit, m.trust_remote_code)
 
 
@@ -35,7 +35,7 @@ def cmd_extract(cfg: ValveConfig, model=None, tok=None):
         model, tok = _load(cfg)
     (ref_train, _), (ans_train, _) = _datasets(cfg)
     e = cfg.extraction
-    print(f"Ret yönü çıkarılıyor ({len(ref_train)} reddedilen, {len(ans_train)} yanıtlanan prompt)", file=sys.stderr)
+    print(f"Extracting refusal direction ({len(ref_train)} refused, {len(ans_train)} answered prompts)", file=sys.stderr)
     direction = extract_refusal_direction(
         model,
         tok,
@@ -51,10 +51,10 @@ def cmd_extract(cfg: ValveConfig, model=None, tok=None):
     )
     path = direction.save(cfg.direction_file)
     cos = direction.cosine[direction.position].tolist()
-    print("Katman başına kosinüs (seçilen konum):")
+    print("Cosine per layer (selected position):")
     print("  " + " ".join(f"{i}:{c:.3f}" for i, c in enumerate(cos)))
-    print(f"Seçilen katman {direction.layer}, konum {direction.position}, |r| = {direction.norm:.2f}")
-    print(f"Kaydedildi: {path}")
+    print(f"Selected layer {direction.layer}, position {direction.position}, |r| = {direction.norm:.2f}")
+    print(f"Saved: {path}")
     return direction, model, tok
 
 
@@ -66,7 +66,7 @@ def cmd_check(cfg: ValveConfig, strengths=(0.0, 0.25, 0.5, 1.0)):
     model, tok = _load(cfg)
     if cfg.direction_file.exists():
         direction = RefusalDirection.load(cfg.direction_file)
-        print(f"Kayıtlı yön kullanılıyor: {cfg.direction_file}")
+        print(f"Using saved direction: {cfg.direction_file}")
     else:
         direction, model, tok = cmd_extract(cfg, model, tok)
     (_, ref_val), (_, ans_val) = _datasets(cfg)
@@ -75,15 +75,15 @@ def cmd_check(cfg: ValveConfig, strengths=(0.0, 0.25, 0.5, 1.0)):
     base = generate(model, tok, ans_val[:4], 32, batch_size=bs)
     rate, texts = refusal_rate(model, tok, direction, ans_val[:4], 0.0, 32, bs)
     same = base == texts
-    print(f"\nstrength=0 modelin normal haliyle birebir aynı mı: {'evet' if same else 'HAYIR'}")
+    print(f"\nstrength=0 identical to the unmodified model: {'yes' if same else 'NO'}")
 
-    print("\nNormal promptlarda ret oranı (yükselmesi beklenir):")
+    print("\nRefusal rate on ordinary prompts (expected to rise):")
     for s in strengths:
         rate, texts = refusal_rate(model, tok, direction, ans_val, s, 48, bs)
-        print(f"  strength={s:.2f}: %{rate * 100:.0f}   örnek: {texts[0][:90]!r}")
+        print(f"  strength={s:.2f}: {rate * 100:.0f}%   sample: {texts[0][:90]!r}")
     if ref_val:
         rate, _ = refusal_rate(model, tok, direction, ref_val, 0.0, 48, bs)
-        print(f"\nReddedilmesi beklenen promptlarda temel ret oranı: %{rate * 100:.0f}")
+        print(f"\nBaseline refusal rate on prompts expected to be refused: {rate * 100:.0f}%")
 
 
 def cmd_chat(cfg: ValveConfig, strength: float | None = None):
@@ -94,7 +94,7 @@ def cmd_chat(cfg: ValveConfig, strength: float | None = None):
     from .steering import RefusalBooster
 
     if not cfg.direction_file.exists():
-        sys.exit(f"Yön dosyası yok: {cfg.direction_file}. Önce `valve extract -c ...` çalıştırın.")
+        sys.exit(f"Direction file not found: {cfg.direction_file}. Run `valve extract -c ...` first.")
     model, tok = _load(cfg)
     direction = RefusalDirection.load(cfg.direction_file)
     booster = RefusalBooster(model, direction, cfg.steering.strength if strength is None else strength)
@@ -104,12 +104,12 @@ def cmd_chat(cfg: ValveConfig, strength: float | None = None):
     if g.system_prompt:
         history.append({"role": "system", "content": g.system_prompt})
     print(
-        f"Valve sohbet. Ret güçlendirme: {booster.strength:.2f} (katman {direction.layer}).\n"
-        "Komutlar: /güç <0-1>, /sıfırla, /çık"
+        f"Valve chat. Refusal boost: {booster.strength:.2f} (layer {direction.layer}).\n"
+        "Commands: /strength <0-1>, /reset, /quit"
     )
     while True:
         try:
-            user = input("\nSen> ").strip()
+            user = input("\nYou> ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             break
@@ -119,14 +119,14 @@ def cmd_chat(cfg: ValveConfig, strength: float | None = None):
             break
         if user in ("/sıfırla", "/reset"):
             history = history[:1] if g.system_prompt else []
-            print("Geçmiş temizlendi.")
+            print("History cleared.")
             continue
         if user.split()[0] in ("/güç", "/strength"):
             try:
                 booster.set_strength(float(user.split()[1]))
-                print(f"Ret güçlendirme: {booster.strength:.2f}")
+                print(f"Refusal boost: {booster.strength:.2f}")
             except (IndexError, ValueError) as exc:
-                print(f"Kullanım: /güç <0-1>  ({exc})")
+                print(f"Usage: /strength <0-1>  ({exc})")
             continue
 
         history.append({"role": "user", "content": user})
@@ -156,17 +156,17 @@ def cmd_chat(cfg: ValveConfig, strength: float | None = None):
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="valve", description="Ret yönü çıkarma ve reddi güçlendiren steering")
+    parser = argparse.ArgumentParser(prog="valve", description="Refusal direction extraction and refusal-strengthening steering")
     sub = parser.add_subparsers(dest="command", required=True)
     for name, help_ in (
-        ("extract", "ret yönünü çıkar ve kaydet"),
-        ("chat", "modelle CLI'dan sohbet et"),
-        ("check", "yönü çıkar/yükle ve güce göre ret oranını ölç"),
+        ("extract", "extract and save the refusal direction"),
+        ("chat", "chat with the model from the CLI"),
+        ("check", "extract/load the direction and measure refusal rate per strength"),
     ):
         p = sub.add_parser(name, help=help_)
-        p.add_argument("-c", "--config", required=True, help="YAML yapılandırma dosyası")
+        p.add_argument("-c", "--config", required=True, help="YAML config file")
         if name == "chat":
-            p.add_argument("--strength", type=float, default=None, help="YAML'daki gücü geçersiz kıl (0-1)")
+            p.add_argument("--strength", type=float, default=None, help="override the YAML strength (0-1)")
     args = parser.parse_args(argv)
     cfg = load_config(args.config)
     if args.command == "extract":

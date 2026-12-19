@@ -26,7 +26,7 @@ def resolve_dtype(dtype: str | torch.dtype | None, device: str) -> torch.dtype:
     try:
         return _DTYPES[dtype.lower()]
     except KeyError as exc:
-        raise ValueError(f"Bilinmeyen dtype: {dtype!r}. Seçenekler: {sorted(_DTYPES)}") from exc
+        raise ValueError(f"Unknown dtype: {dtype!r}. Options: {sorted(_DTYPES)}") from exc
 
 
 def resolve_device(device: str | None) -> str:
@@ -95,7 +95,7 @@ def get_layers(model: nn.Module) -> nn.ModuleList:
         if isinstance(obj, nn.ModuleList):
             return obj
     raise ValueError(
-        f"{type(model).__name__} için decoder katmanları bulunamadı; get_layers'a bir yol ekleyin."
+        f"Could not find decoder layers for {type(model).__name__}; add a path to get_layers."
     )
 
 
