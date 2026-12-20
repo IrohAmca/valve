@@ -41,6 +41,7 @@ def load_model(
     device: str | None = "auto",
     load_in_4bit: bool = False,
     trust_remote_code: bool = False,
+    device_map: str | dict | None = None,
 ):
     """Load a causal LM and its tokenizer from the Hugging Face Hub or a local path.
 
@@ -66,9 +67,12 @@ def load_model(
             bnb_4bit_compute_dtype=torch_dtype,
             bnb_4bit_quant_type="nf4",
         )
-        kwargs["device_map"] = device
+        kwargs["device_map"] = device_map or device
+    elif device_map is not None:
+        # e.g. "auto" to split a model that does not fit one GPU across several (2x T4 on Kaggle).
+        kwargs["device_map"] = device_map
     model = AutoModelForCausalLM.from_pretrained(name, **kwargs)
-    if not load_in_4bit:
+    if "device_map" not in kwargs:
         model.to(device)
     model.eval()
     return model, tokenizer

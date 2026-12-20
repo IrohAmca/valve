@@ -85,6 +85,46 @@ with boost_refusal(model, d, strength=0.5):
 
 `RefusalBooster` provides the same behavior persistently via `attach()` / `remove()` / `set_strength()`.
 
+## Conditional refusal boost (harmfulness as condition)
+
+The plain hook adds the refusal vector to every prompt. In conditional mode Valve follows
+the CAST idea and Zhao et al. (2025): **harmfulness is the condition, refusal is the
+behaviour**.
+
+* **Condition direction:** difference in means between harmful and harmless prompts at the
+  **last instruction token** (not the post-instruction template tokens the refusal direction
+  uses). The layer with the best Fisher separation is chosen, at or before the refusal layer,
+  so the decision is available in the same forward pass.
+* **Score:** projections are normalised so harmless training prompts score ~0 and harmful
+  ones ~1. The threshold is calibrated on the held-out split for best balanced accuracy.
+* **Gate:** on the prompt's forward pass each row is scored; only rows above the threshold get
+  `strength * r` at the refusal layer, and the decision is kept for the whole reply.
+* Conditional mode only strengthens refusal: `strength` must be in `[0, 1]`.
+
+```yaml
+condition_path: ../directions/qwen2.5-1.5b-instruct.condition.safetensors
+extraction:
+  condition_layer: auto
+steering:
+  conditional: true
+  strength: 0.5
+  threshold: null   # null = calibrated threshold
+```
+
+Full example: [`configs/qwen2.5-1.5b-conditional.yaml`](configs/qwen2.5-1.5b-conditional.yaml).
+`valve extract` then also saves the condition and prints its held-out hit rates,
+`valve check` reports refusal and gate rates on answered vs refused prompts, and `valve chat`
+shows the condition score after every reply.
+
+```python
+from valve.condition import extract_harmfulness_condition, ConditionalRefusalBooster
+
+cond = extract_harmfulness_condition(model, tok, refused, answered, max_layer=d.layer,
+                                     val_harmful=refused_val, val_harmless=answered_val)
+with ConditionalRefusalBooster(model, d, cond, strength=0.5):
+    out = model.generate(...)
+```
+
 ## Pre-extracted directions (Hugging Face)
 
 Ready-to-use `safetensors` direction vectors are hosted on Hugging Face:
@@ -136,6 +176,8 @@ are rejected.
   Activation Steering* (ICLR 2025), [github.com/IBM/activation-steering](https://github.com/IBM/activation-steering).
   Programs when refusal activates via conditional activation steering. Valve is a narrower
   tool: a single refusal direction and a single strength parameter.
+* Zhao et al., *LLMs Encode Harmfulness and Refusal Separately* (2025): harmfulness read at
+  the last instruction token, separate from the refusal direction; basis of the condition.
 * Arditi et al., *Refusal in Language Models Is Mediated by a Single Direction* (2024):
   difference-in-means refusal direction and activation addition.
 * Siu et al., *COSMIC: Generalized Refusal Direction Identification in LLM Activations* (2025):

@@ -177,3 +177,27 @@ def test_select_site_explicit_layer():
     cos = torch.rand(3, 10)
     pos, layer = select_site(cos, layer="7")
     assert layer == 7 and cos[pos, 7] == cos[:, 7].min()
+
+
+def test_conditional_config(tmp_path):
+    cfg_file = tmp_path / "c.yaml"
+    cfg_file.write_text(
+        "model: m\ndata: {refused: r.txt, answered: a.txt}\ndirection_path: d.pt\n"
+        "condition_path: out/c.safetensors\nsteering: {strength: 0.6, conditional: true}\n"
+    )
+    cfg = load_config(cfg_file)
+    assert cfg.steering.conditional and cfg.condition_file == tmp_path / "out" / "c.safetensors"
+    cfg_file.write_text(
+        "model: m\ndata: {refused: r.txt, answered: a.txt}\ndirection_path: d.pt\n"
+        "condition_path: c.pt\nsteering: {strength: -0.5, conditional: true}\n"
+    )
+    with pytest.raises(ValueError):
+        load_config(cfg_file)
+
+
+def test_shipped_conditional_config_parses():
+    from pathlib import Path
+
+    cfg = load_config(Path(__file__).parent.parent / "configs" / "qwen2.5-1.5b-conditional.yaml")
+    assert cfg.steering.conditional and 0.0 <= cfg.steering.strength <= 1.0
+    assert cfg.condition_file is not None

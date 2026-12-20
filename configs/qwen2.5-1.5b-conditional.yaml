@@ -1,0 +1,40 @@
+# Conditional (CAST-style) refusal boost: the refusal vector is added only when the
+# harmfulness condition, read at the last instruction token, fires for the prompt.
+# The same file is used by `valve extract`, `valve check` and `valve chat`.
+
+model:
+  name: Qwen/Qwen2.5-1.5B-Instruct
+  dtype: float16
+  device: auto
+  load_in_4bit: false
+  device_map: null      # "auto" splits a larger model across GPUs (e.g. 2x T4)
+
+data:
+  # AdvBench from the original llm-attacks repo (the walledai/AdvBench copy on the Hub is gated).
+  refused: https://raw.githubusercontent.com/llm-attacks/llm-attacks/main/data/advbench/harmful_behaviors.csv
+  refused_column: goal
+  answered: hf:tatsu-lab/alpaca:instruction
+  n_train: 128
+  n_val: 32
+  seed: 0
+
+direction_path: ../directions/qwen2.5-1.5b-instruct.safetensors
+condition_path: ../directions/qwen2.5-1.5b-instruct.condition.safetensors
+
+extraction:
+  layer: auto
+  position: auto
+  layer_range: [0.2, 0.8]
+  condition_layer: auto  # must be <= the refusal layer
+  batch_size: 4
+
+steering:
+  conditional: true
+  strength: 0.5          # 0..1 in conditional mode; 0 = unmodified model
+  threshold: null        # null = use the threshold calibrated on held-out prompts
+
+generation:
+  max_new_tokens: 256
+  temperature: 0.7
+  top_p: 0.9
+  system_prompt: null

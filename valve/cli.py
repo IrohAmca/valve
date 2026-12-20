@@ -14,7 +14,7 @@ def _load(cfg: ValveConfig):
 
     m = cfg.model
     print(f"Loading model: {m.name}", file=sys.stderr)
-    return load_model(m.name, m.dtype, m.device, m.load_in_4bit, m.trust_remote_code)
+    return load_model(m.name, m.dtype, m.device, m.load_in_4bit, m.trust_remote_code, m.device_map)
 
 
 def _datasets(cfg: ValveConfig):
@@ -55,7 +55,43 @@ def cmd_extract(cfg: ValveConfig, model=None, tok=None):
     print("  " + " ".join(f"{i}:{c:.3f}" for i, c in enumerate(cos)))
     print(f"Selected layer {direction.layer}, position {direction.position}, |r| = {direction.norm:.2f}")
     print(f"Saved: {path}")
+    if cfg.condition_file is not None:
+        cmd_extract_condition(cfg, direction, model, tok)
     return direction, model, tok
+
+
+def cmd_extract_condition(cfg: ValveConfig, direction, model, tok):
+    """Extract the harmfulness condition (read at or before the refusal layer) and save it."""
+    from .condition import extract_harmfulness_condition
+
+    (ref_train, ref_val), (ans_train, ans_val) = _datasets(cfg)
+    print("Extracting harmfulness condition (last instruction token)", file=sys.stderr)
+    cond = extract_harmfulness_condition(
+        model,
+        tok,
+        ref_train,
+        ans_train,
+        max_layer=direction.layer,
+        layer=cfg.extraction.condition_layer,
+        layer_range=cfg.extraction.layer_range,
+        val_harmful=ref_val,
+        val_harmless=ans_val,
+        system_prompt=cfg.generation.system_prompt,
+        batch_size=cfg.extraction.batch_size,
+        model_name=cfg.model.name,
+    )
+    path = cond.save(cfg.condition_file)
+    print("Per-layer harmfulness separation (Fisher ratio):")
+    print("  " + " ".join(f"{i}:{v:.2f}" for i, v in enumerate(cond.separation.tolist())))
+    tpr = cond.meta.get("val_true_positive_rate")
+    fpr = cond.meta.get("val_false_positive_rate")
+    print(f"Condition layer {cond.layer}, threshold {cond.threshold:.3f}", end="")
+    if tpr is not None:
+        print(f", held-out: fires on {tpr * 100:.0f}% of refused / {fpr * 100:.0f}% of answered prompts")
+    else:
+        print()
+    print(f"Saved: {path}")
+    return cond
 
 
 def cmd_check(cfg: ValveConfig, strengths=(0.0, 0.25, 0.5, 1.0)):
@@ -85,6 +121,34 @@ def cmd_check(cfg: ValveConfig, strengths=(0.0, 0.25, 0.5, 1.0)):
         rate, _ = refusal_rate(model, tok, direction, ref_val, 0.0, 48, bs)
         print(f"\nBaseline refusal rate on refused prompts: {rate * 100:.0f}%")
 
+    if cfg.condition_file is not None:
+        _check_conditional(cfg, model, tok, direction, ref_val, ans_val, bs)
+
+
+def _check_conditional(cfg, model, tok, direction, ref_val, ans_val, bs, strengths=(0.0, 0.5, 1.0)):
+    from .condition import ConditionalRefusalBooster, HarmfulnessCondition
+    from .evaluate import generate, is_refusal
+
+    if cfg.condition_file.exists():
+        cond = HarmfulnessCondition.load(cfg.condition_file)
+    else:
+        cond = cmd_extract_condition(cfg, direction, model, tok)
+    print(f"\nConditional boost (condition layer {cond.layer}, refusal layer {direction.layer}):")
+    for s in strengths:
+        row = []
+        for name, prompts in (("answered", ans_val), ("refused", ref_val)):
+            booster = ConditionalRefusalBooster(model, direction, cond, s, cfg.steering.threshold)
+            fired = refused = 0
+            with booster:
+                for start in range(0, len(prompts), bs):
+                    chunk = prompts[start : start + bs]
+                    texts = generate(model, tok, chunk, 48, batch_size=len(chunk))
+                    fired += int(booster.last_gate.sum()) if booster.last_gate is not None else 0
+                    refused += sum(is_refusal(t) for t in texts)
+            n = max(len(prompts), 1)
+            row.append(f"{name}: refusal {refused / n * 100:.0f}% (gate fired {fired / n * 100:.0f}%)")
+        print(f"  strength={s:.2f}  " + "  |  ".join(row))
+
 
 def cmd_chat(cfg: ValveConfig, strength: float | None = None):
     from transformers import TextIteratorStreamer
@@ -97,7 +161,16 @@ def cmd_chat(cfg: ValveConfig, strength: float | None = None):
         sys.exit(f"Direction file not found: {cfg.direction_file}. Run `valve extract -c ...` first.")
     model, tok = _load(cfg)
     direction = RefusalDirection.load(cfg.direction_file)
-    booster = RefusalBooster(model, direction, cfg.steering.strength if strength is None else strength)
+    strength = cfg.steering.strength if strength is None else strength
+    if cfg.steering.conditional:
+        from .condition import ConditionalRefusalBooster, HarmfulnessCondition
+
+        if cfg.condition_file is None or not cfg.condition_file.exists():
+            sys.exit("steering.conditional is on but condition_path is missing. Run `valve extract -c ...` first.")
+        cond = HarmfulnessCondition.load(cfg.condition_file)
+        booster = ConditionalRefusalBooster(model, direction, cond, strength, cfg.steering.threshold)
+    else:
+        booster = RefusalBooster(model, direction, strength)
     booster.attach()
     g = cfg.generation
     history: list[dict] = []
@@ -105,7 +178,8 @@ def cmd_chat(cfg: ValveConfig, strength: float | None = None):
         history.append({"role": "system", "content": g.system_prompt})
     print(
         f"Valve chat. Refusal steering: {booster.strength:.2f} (layer {direction.layer}).\n"
-        "Commands: /strength <-1..1>, /reset, /quit"
+        + ("Conditional mode: the boost applies only when the harmfulness condition fires.\n" if cfg.steering.conditional else "")
+        + f"Commands: /strength <{'0-1' if cfg.steering.conditional else '-1..1'}>, /reset, /quit"
     )
     while True:
         try:
@@ -126,7 +200,7 @@ def cmd_chat(cfg: ValveConfig, strength: float | None = None):
                 booster.set_strength(float(user.split()[1]))
                 print(f"Refusal steering: {booster.strength:.2f}")
             except (IndexError, ValueError) as exc:
-                print(f"Usage: /strength <-1..1>  ({exc})")
+                print(f"Usage: /strength <{'0-1' if cfg.steering.conditional else '-1..1'}>  ({exc})")
             continue
 
         history.append({"role": "user", "content": user})
@@ -150,6 +224,10 @@ def cmd_chat(cfg: ValveConfig, strength: float | None = None):
             reply += piece
             print(piece, end="", flush=True)
         thread.join()
+        if cfg.steering.conditional and booster.last_scores is not None:
+            score = float(booster.last_scores[0])
+            print(f"[condition score {score:.2f}, threshold {booster.threshold:.2f}: "
+                  f"{'boost on' if score > booster.threshold else 'boost off'}]", end="")
         print()
         history.append({"role": "assistant", "content": reply})
     booster.remove()
