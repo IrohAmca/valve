@@ -38,6 +38,7 @@ class RefusalDirection:
     position: int  # index into post-instruction positions (negative = from the end)
     cosine: torch.Tensor  # (n_positions, n_layers) cos(mean_refused, mean_answered)
     candidates: torch.Tensor  # (n_positions, n_layers, d_model) raw mean differences
+    condition_center: torch.Tensor | None = None  # (d_model,) midpoint for conditional steering
     model_name: str = ""
     meta: dict = field(default_factory=dict)
 
@@ -57,6 +58,8 @@ class RefusalDirection:
                 "cosine": self.cosine.detach().cpu().contiguous(),
                 "candidates": self.candidates.detach().cpu().contiguous(),
             }
+            if self.condition_center is not None:
+                tensors["condition_center"] = self.condition_center.detach().cpu().contiguous()
             metadata = {
                 "format": "valve-refusal-direction/1",
                 "norm": str(float(self.norm)),
@@ -75,6 +78,7 @@ class RefusalDirection:
                 "position": self.position,
                 "cosine": self.cosine,
                 "candidates": self.candidates,
+                "condition_center": self.condition_center,
                 "model_name": self.model_name,
                 "meta": self.meta,
                 "format": "valve-refusal-direction/1",
@@ -93,6 +97,7 @@ class RefusalDirection:
                 md = f.metadata() or {}
                 if md.get("format") != "valve-refusal-direction/1":
                     raise ValueError(f"{path} is not a Valve direction file")
+                keys = set(f.keys())
                 return cls(
                     direction=f.get_tensor("direction"),
                     norm=float(md["norm"]),
@@ -100,6 +105,7 @@ class RefusalDirection:
                     position=int(md["position"]),
                     cosine=f.get_tensor("cosine"),
                     candidates=f.get_tensor("candidates"),
+                    condition_center=f.get_tensor("condition_center") if "condition_center" in keys else None,
                     model_name=md.get("model_name", ""),
                     meta=json.loads(md.get("meta", "{}")),
                 )
@@ -113,6 +119,7 @@ class RefusalDirection:
             position=int(blob["position"]),
             cosine=blob["cosine"],
             candidates=blob["candidates"],
+            condition_center=blob.get("condition_center"),
             model_name=blob.get("model_name", ""),
             meta=blob.get("meta", {}),
         )
@@ -265,6 +272,7 @@ def extract_refusal_direction(
     pos, lay = select_site(cosine, layer_range, position, layer)
     raw = candidates[pos, lay]
     norm = float(raw.norm())
+    condition_center = 0.5 * (mu_refused[pos, lay] + mu_answered[pos, lay])
     return RefusalDirection(
         direction=raw / norm,
         norm=norm,
@@ -272,6 +280,7 @@ def extract_refusal_direction(
         position=pos - n_pos,  # store as negative offset from the end
         cosine=cosine,
         candidates=candidates,
+        condition_center=condition_center,
         model_name=model_name,
         meta={
             "n_refused": len(refused_prompts),

@@ -49,6 +49,7 @@ def load_model(
     """
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
+    device_arg = device
     device = resolve_device(device)
     torch_dtype = resolve_dtype(dtype, device)
 
@@ -66,9 +67,11 @@ def load_model(
             bnb_4bit_compute_dtype=torch_dtype,
             bnb_4bit_quant_type="nf4",
         )
-        kwargs["device_map"] = device
+        kwargs["device_map"] = device_arg if device_arg in (None, "auto") else device
+    elif device_arg in (None, "auto") and torch.cuda.device_count() > 1:
+        kwargs["device_map"] = "auto"
     model = AutoModelForCausalLM.from_pretrained(name, **kwargs)
-    if not load_in_4bit:
+    if "device_map" not in kwargs:
         model.to(device)
     model.eval()
     return model, tokenizer

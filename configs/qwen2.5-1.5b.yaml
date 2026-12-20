@@ -26,6 +26,8 @@ extraction:
 steering:
   # Steering strength: -1 = steer away from refusal, 0 = baseline model, 1 = strongest refusal.
   strength: 0.0
+  conditional: false        # if true, positive strength only applies when harmfulness condition triggers
+  condition_threshold: 0.0  # cosine threshold in [-1, 1]
 
 generation:
   max_new_tokens: 256

@@ -59,6 +59,8 @@ def test_save_load_roundtrip(tmp_path, direction):
         assert loaded.layer == direction.layer and loaded.position == direction.position
         assert loaded.model_name == direction.model_name
         assert loaded.meta == direction.meta
+        assert loaded.condition_center is not None
+        assert torch.allclose(loaded.condition_center, direction.condition_center)
         assert torch.allclose(loaded.vector, direction.vector)
 
 
@@ -177,3 +179,24 @@ def test_select_site_explicit_layer():
     cos = torch.rand(3, 10)
     pos, layer = select_site(cos, layer="7")
     assert layer == 7 and cos[pos, 7] == cos[:, 7].min()
+
+
+def test_conditional_steering_gates_positive_only(tiny, direction):
+    model, _ = tiny
+    booster = RefusalBooster(model, direction, strength=1.0, conditional=True, condition_threshold=0.0)
+    center = direction.condition_center
+
+    # Hidden state aligned with +direction relative to condition_center -> steered
+    h_harmful = (center + 2.0 * direction.direction).view(1, 1, -1).repeat(1, 3, 1)
+    # Hidden state aligned with -direction relative to condition_center -> untouched
+    h_safe = (center - 2.0 * direction.direction).view(1, 1, -1).repeat(1, 3, 1)
+
+    delta_harmful = booster._delta(h_harmful)
+    delta_safe = booster._delta(h_safe)
+    assert torch.allclose(delta_harmful, direction.vector.view(1, 1, -1))
+    assert torch.all(delta_safe == 0)
+
+    # Negative strength always applies regardless of condition
+    booster.set_strength(-0.5)
+    delta_neg = booster._delta(h_safe)
+    assert torch.allclose(delta_neg, (-0.5 * direction.vector).view(1, 1, -1))

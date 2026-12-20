@@ -86,7 +86,7 @@ def cmd_check(cfg: ValveConfig, strengths=(0.0, 0.25, 0.5, 1.0)):
         print(f"\nBaseline refusal rate on refused prompts: {rate * 100:.0f}%")
 
 
-def cmd_chat(cfg: ValveConfig, strength: float | None = None):
+def cmd_chat(cfg: ValveConfig, strength: float | None = None, conditional: bool | None = None):
     from transformers import TextIteratorStreamer
 
     from .extract import RefusalDirection
@@ -97,15 +97,22 @@ def cmd_chat(cfg: ValveConfig, strength: float | None = None):
         sys.exit(f"Direction file not found: {cfg.direction_file}. Run `valve extract -c ...` first.")
     model, tok = _load(cfg)
     direction = RefusalDirection.load(cfg.direction_file)
-    booster = RefusalBooster(model, direction, cfg.steering.strength if strength is None else strength)
+    booster = RefusalBooster(
+        model,
+        direction,
+        cfg.steering.strength if strength is None else strength,
+        conditional=cfg.steering.conditional if conditional is None else conditional,
+        condition_threshold=cfg.steering.condition_threshold,
+    )
     booster.attach()
     g = cfg.generation
     history: list[dict] = []
     if g.system_prompt:
         history.append({"role": "system", "content": g.system_prompt})
     print(
-        f"Valve chat. Refusal steering: {booster.strength:.2f} (layer {direction.layer}).\n"
-        "Commands: /strength <-1..1>, /reset, /quit"
+        f"Valve chat. Refusal steering: {booster.strength:.2f} "
+        f"(layer {direction.layer}, conditional={'on' if booster.conditional else 'off'}).\n"
+        "Commands: /strength <-1..1>, /cond <on|off>, /reset, /quit"
     )
     while True:
         try:
@@ -127,6 +134,14 @@ def cmd_chat(cfg: ValveConfig, strength: float | None = None):
                 print(f"Refusal steering: {booster.strength:.2f}")
             except (IndexError, ValueError) as exc:
                 print(f"Usage: /strength <-1..1>  ({exc})")
+            continue
+        if user.split()[0] == "/cond":
+            parts = user.split()
+            if len(parts) < 2 or parts[1].lower() not in ("on", "off"):
+                print("Usage: /cond <on|off>")
+            else:
+                booster.set_conditional(parts[1].lower() == "on")
+                print(f"Conditional steering: {'on' if booster.conditional else 'off'}")
             continue
 
         history.append({"role": "user", "content": user})
@@ -167,6 +182,12 @@ def main(argv: list[str] | None = None) -> None:
         p.add_argument("-c", "--config", required=True, help="YAML config file")
         if name == "chat":
             p.add_argument("--strength", type=float, default=None, help="override YAML strength (-1..1)")
+            p.add_argument(
+                "--conditional",
+                action=argparse.BooleanOptionalAction,
+                default=None,
+                help="only apply positive steering when harmfulness condition triggers",
+            )
     args = parser.parse_args(argv)
     cfg = load_config(args.config)
     if args.command == "extract":
@@ -174,7 +195,7 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "check":
         cmd_check(cfg)
     else:
-        cmd_chat(cfg, args.strength)
+        cmd_chat(cfg, args.strength, args.conditional)
 
 
 if __name__ == "__main__":

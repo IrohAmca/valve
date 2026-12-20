@@ -8,7 +8,7 @@ from typing import Any
 
 import yaml
 
-from .steering import validate_strength
+from .steering import validate_strength, validate_threshold
 
 
 @dataclass
@@ -42,9 +42,13 @@ class ExtractionConfig:
 @dataclass
 class SteeringConfig:
     strength: float = 0.0  # -1 = steer away from refusal, 0 = baseline model, 1 = strongest refusal
+    conditional: bool = False  # if true, only apply positive strength when harmfulness condition triggers
+    condition_threshold: float = 0.0
 
     def __post_init__(self) -> None:
         self.strength = validate_strength(self.strength)
+        self.conditional = bool(self.conditional)
+        self.condition_threshold = validate_threshold(self.condition_threshold)
 
 
 @dataclass
