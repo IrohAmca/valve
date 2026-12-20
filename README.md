@@ -91,7 +91,7 @@ with boost_refusal(model, d, strength=0.5):
 Ready-to-use `safetensors` direction vectors are hosted on Hugging Face:
 [huggingface.co/lrohAmca/valve](https://huggingface.co/lrohAmca/valve)
 
-| Model | File | Layer | Position | `|r|` |
+| Model | File | Layer | Position | ‖r‖ |
 | --- | --- | :---: | :---: | :---: |
 | `Qwen/Qwen2.5-1.5B-Instruct` | [`qwen2.5-1.5b-instruct.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/qwen2.5-1.5b-instruct.safetensors) | `19` | `-1` | `34.58` |
 | `Qwen/Qwen3.5-4B` | [`qwen3.5-4b.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/qwen3.5-4b.safetensors) | `17` | `-4` | `8.39` |
@@ -110,17 +110,6 @@ d = RefusalDirection.load(path)
 ```
 
 Both `.safetensors` (recommended) and `.pt` formats are supported by `RefusalDirection.save()` / `RefusalDirection.load()`.
-
-## Qwen2.5-1.5B-Instruct and 4 GB VRAM
-
-fp16 weights take roughly 3.1 GB. If the GPU is also driving a display, memory may be
-tight: set `load_in_4bit: true` or lower `batch_size` to 1–2. Extraction only runs forward
-passes and does not compute logits.
-
-`valve check` reports:
-1. Per-layer cosine similarity and the selected layer.
-2. Whether `strength=0` matches the baseline model output exactly.
-3. Refusal rate on ordinary prompts at strengths 0 / 0.25 / 0.5 / 1.0.
 
 ## Tests
 
