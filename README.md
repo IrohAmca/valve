@@ -101,10 +101,10 @@ Ready-to-use `safetensors` direction vectors are hosted on Hugging Face:
 | Model | File | Layer | Position | ‖r‖ |
 | --- | --- | :---: | :---: | :---: |
 | `Qwen/Qwen2.5-1.5B-Instruct` | [`qwen2.5-1.5b-instruct.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/qwen2.5-1.5b-instruct.safetensors) | `19` | `-1` | `34.58` |
-| `Qwen/Qwen3.5-4B` | [`qwen3.5-4b.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/qwen3.5-4b.safetensors) | `17` | `-4` | `8.39` |
+| `Qwen/Qwen3.5-4B` | [`qwen3.5-4b.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/qwen3.5-4b.safetensors) | `18` | `-4` | `8.15` |
 | `google/gemma-4-E4B-it` | [`gemma-4-e4b-it.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/gemma-4-e4b-it.safetensors) | `20` | `-2` | `63.49` |
-| `Qwen/Qwen3.5-9B` | [`qwen3.5-9b.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/qwen3.5-9b.safetensors) | `25` | `-5` | `68.89` |
-| `google/gemma-4-12B-it` | [`gemma-4-12b-it.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/gemma-4-12b-it.safetensors) | `36` | `-1` | `79.80` |
+| `Qwen/Qwen3.5-9B` | [`qwen3.5-9b.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/qwen3.5-9b.safetensors) | `15` | `-4` | `15.02` |
+| `google/gemma-4-12B-it` | [`gemma-4-12b-it.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/gemma-4-12b-it.safetensors) | `29` | `-1` | `80.53` |
 
 Download directly with `huggingface_hub`:
 
