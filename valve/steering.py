@@ -34,8 +34,6 @@ THINKING_DELIMITERS = (
     "<think>",
     "</think>",
     "<|think|>",
-    "<|channel>",
-    "<channel|>",
 )
 
 
