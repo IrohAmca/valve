@@ -105,7 +105,9 @@ def cmd_chat(cfg: ValveConfig, strength: float | None = None, conditional: bool 
         conditional=cfg.steering.conditional if conditional is None else conditional,
         condition_threshold=cfg.steering.condition_threshold,
         ablate_all_layers=cfg.steering.ablate_all_layers,
+        ablate_min_cosine=cfg.steering.ablate_min_cosine,
         clamp_positive=cfg.steering.clamp_positive,
+        prefill_only_positive=cfg.steering.prefill_only_positive,
         tokenizer=tok,
         skip_thinking_tokens=cfg.steering.skip_thinking_tokens,
     )

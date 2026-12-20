@@ -105,9 +105,8 @@ def test_boost_moves_toward_refusal_direction(tiny, direction):
     assert p0 < p_half < p1
     assert p1 - p0 == pytest.approx(direction.norm, rel=1e-3)
 
-    # Default negative steering (multi-layer directional ablation) zeroes projection at every layer.
-    for lay in (0, target, len(model.model.layers) - 1):
-        assert proj(-1.0, layer_idx=lay) == pytest.approx(0.0, abs=1e-4)
+    # Default negative steering (aligned-band directional ablation) zeroes projection at target layer.
+    assert proj(-1.0, layer_idx=target) == pytest.approx(0.0, abs=1e-4)
 
     # Single-layer subtraction mode still works when ablate_all_layers=False.
     p_sub = proj(-1.0, ablate_all_layers=False)
@@ -228,10 +227,14 @@ def test_clamp_positive_prevents_overdose(tiny, direction):
     h_already_refusing = (center + 0.5 * direction.vector).view(1, 1, -1).repeat(1, 3, 1)
     assert torch.allclose(booster._delta(h_already_refusing), torch.zeros_like(h_already_refusing), atol=1e-5)
 
-    # Below refusal mean by 0.4 * norm: receives only the 0.4 * norm deficit
+    # Below refusal mean by 0.4 * norm: receives only the 0.4 * norm deficit on prefill
     h_borderline = (center + 0.1 * direction.vector).view(1, 1, -1).repeat(1, 3, 1)
     expected = (0.4 * direction.vector).view(1, 1, -1).expand_as(h_borderline)
     assert torch.allclose(booster._delta(h_borderline), expected, atol=1e-4)
+
+    # On decode tokens (seq_len == 1), prefill_only_positive suppresses redundant injection
+    h_decode = (center - 0.5 * direction.vector).view(1, 1, -1)
+    assert torch.all(booster._delta(h_decode) == 0)
 
 
 def test_position_aligned_condition_and_delimiter_skip(tiny, direction):

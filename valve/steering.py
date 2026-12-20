@@ -84,7 +84,9 @@ class RefusalBooster:
         conditional: bool = False,
         condition_threshold: float = 0.0,
         ablate_all_layers: bool = True,
+        ablate_min_cosine: float = 0.4,
         clamp_positive: bool = True,
+        prefill_only_positive: bool = True,
         tokenizer=None,
         skip_thinking_tokens: bool = True,
     ):
@@ -94,7 +96,9 @@ class RefusalBooster:
         self.conditional = bool(conditional)
         self.condition_threshold = validate_threshold(condition_threshold)
         self.ablate_all_layers = bool(ablate_all_layers)
+        self.ablate_min_cosine = float(ablate_min_cosine)
         self.clamp_positive = bool(clamp_positive)
+        self.prefill_only_positive = bool(prefill_only_positive)
         self.skip_thinking_tokens = bool(skip_thinking_tokens)
         self._skip_ids: set[int] = (
             find_thinking_delimiter_ids(tokenizer) if self.skip_thinking_tokens else set()
@@ -108,6 +112,30 @@ class RefusalBooster:
         if direction.condition_center is not None:
             center_proj = float(direction.condition_center.float() @ direction.direction.float())
             self._target_proj = center_proj + 0.5 * float(direction.norm)
+        self._ablate_units: dict[int, torch.Tensor] = self._build_ablate_units()
+
+    def _build_ablate_units(self) -> dict[int, torch.Tensor]:
+        """Select the contiguous/aligned layer band whose refusal direction aligns with ``direction``."""
+        d_sel = self.direction.direction.float()
+        units: dict[int, torch.Tensor] = {self.direction.layer: d_sel}
+        if not self.ablate_all_layers:
+            return units
+        cand = self.direction.candidates
+        if cand is None or cand.ndim != 3:
+            return units
+        n_layers = cand.shape[1]
+        pos = self.direction.position
+        for lay in range(n_layers):
+            if lay == self.direction.layer:
+                continue
+            vec_l = cand[pos, lay].float()
+            norm_l = float(vec_l.norm())
+            if norm_l <= 0.0:
+                continue
+            sim = float(F.cosine_similarity(d_sel, vec_l, dim=0))
+            if sim >= self.ablate_min_cosine:
+                units[lay] = vec_l / norm_l
+        return units
 
     def _get_cached(self, key_name: str, tensor: torch.Tensor, like: torch.Tensor) -> torch.Tensor:
         key = (key_name, like.device, like.dtype)
@@ -161,6 +189,8 @@ class RefusalBooster:
         return self._last_mask
 
     def _positive_delta(self, hidden: torch.Tensor) -> torch.Tensor:
+        if self.prefill_only_positive and hidden.shape[1] == 1:
+            return torch.zeros(1, device=hidden.device, dtype=hidden.dtype)
         unit = self._unit(hidden).float()
         raw_add = self.strength * float(self.direction.norm)
         if self.clamp_positive and self._target_proj is not None:
@@ -175,10 +205,13 @@ class RefusalBooster:
             delta = delta * mask
         return self._apply_token_mask(delta, hidden)
 
-    def _negative_delta(self, hidden: torch.Tensor) -> torch.Tensor:
+    def _negative_delta(self, hidden: torch.Tensor, layer_idx: int) -> torch.Tensor:
         if self.ablate_all_layers:
+            unit_cpu = self._ablate_units.get(layer_idx)
+            if unit_cpu is None:
+                return torch.zeros(1, device=hidden.device, dtype=hidden.dtype)
             alpha = -self.strength
-            unit = self._unit(hidden).float()
+            unit = self._get_cached(f"ablate_{layer_idx}", unit_cpu, hidden).float()
             proj = torch.einsum("bsd,d->bs", hidden.float(), unit)
             delta = (-(alpha * proj).unsqueeze(-1) * unit).to(dtype=hidden.dtype)
         else:
@@ -193,9 +226,12 @@ class RefusalBooster:
                 return torch.zeros(1, device=hidden.device, dtype=hidden.dtype)
             return self._positive_delta(hidden)
         if self.strength < 0.0:
-            if not self.ablate_all_layers and layer_idx != self.direction.layer:
+            if self.ablate_all_layers:
+                if layer_idx not in self._ablate_units:
+                    return torch.zeros(1, device=hidden.device, dtype=hidden.dtype)
+            elif layer_idx != self.direction.layer:
                 return torch.zeros(1, device=hidden.device, dtype=hidden.dtype)
-            return self._negative_delta(hidden)
+            return self._negative_delta(hidden, layer_idx)
         return torch.zeros(1, device=hidden.device, dtype=hidden.dtype)
 
     def _make_layer_hook(self, layer_idx: int):
@@ -204,8 +240,11 @@ class RefusalBooster:
                 return None
             if self.strength > 0.0 and layer_idx != self.direction.layer:
                 return None
-            if self.strength < 0.0 and not self.ablate_all_layers and layer_idx != self.direction.layer:
-                return None
+            if self.strength < 0.0:
+                if self.ablate_all_layers and layer_idx not in self._ablate_units:
+                    return None
+                if not self.ablate_all_layers and layer_idx != self.direction.layer:
+                    return None
             if args:
                 hidden = args[0]
                 hidden = hidden + self._delta(hidden, layer_idx)
@@ -268,7 +307,9 @@ def boost_refusal(
     conditional: bool = False,
     condition_threshold: float = 0.0,
     ablate_all_layers: bool = True,
+    ablate_min_cosine: float = 0.4,
     clamp_positive: bool = True,
+    prefill_only_positive: bool = True,
     tokenizer=None,
     skip_thinking_tokens: bool = True,
 ) -> Iterator[RefusalBooster]:
@@ -280,7 +321,9 @@ def boost_refusal(
         conditional=conditional,
         condition_threshold=condition_threshold,
         ablate_all_layers=ablate_all_layers,
+        ablate_min_cosine=ablate_min_cosine,
         clamp_positive=clamp_positive,
+        prefill_only_positive=prefill_only_positive,
         tokenizer=tokenizer,
         skip_thinking_tokens=skip_thinking_tokens,
     )
