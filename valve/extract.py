@@ -151,7 +151,7 @@ def count_post_instruction_tokens(tokenizer, fmt: Callable[[str], str]) -> int:
 def _resid_pre_hook(store: dict, idx: int, n_pos: int):
     def hook(module, args, kwargs):
         hidden = args[0] if args else kwargs["hidden_states"]
-        store[idx] = hidden[:, -n_pos:, :].detach().float()
+        store[idx] = hidden[:, -n_pos:, :].detach().float().cpu()
 
     return hook
 
