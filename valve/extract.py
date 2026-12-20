@@ -350,11 +350,11 @@ def extract_refusal_direction(
         if skip_ids:
             suffix = fmt(_PLACEHOLDER).split(_PLACEHOLDER, 1)[1]
             suffix_ids = tokenizer(suffix, add_special_tokens=False)["input_ids"][-n_pos:]
-            non_delim = [i for i, tid in enumerate(suffix_ids) if tid not in skip_ids]
-            if non_delim:
-                for i, tid in enumerate(suffix_ids):
-                    if tid in skip_ids:
-                        score[i, :] = float("-inf") if higher else float("inf")
+            # Never mask out the final generation-prompt token (pos=-1), e.g. Gemma 4's <channel|>
+            masked_idxs = [i for i, tid in enumerate(suffix_ids[:-1]) if tid in skip_ids]
+            if len(masked_idxs) < n_pos:
+                for i in masked_idxs:
+                    score[i, :] = float("-inf") if higher else float("inf")
 
     pos, lay = select_site(score, layer_range, position, layer, higher_is_better=higher)
     raw = candidates[pos, lay]
