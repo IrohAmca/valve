@@ -168,7 +168,7 @@ def _resid_pre_hook(store: dict, idx: int, n_pos: int):
 
 
 @torch.no_grad()
-def mean_activations(
+def _collect_activations(
     model: nn.Module,
     tokenizer,
     prompts: Sequence[str],
@@ -176,11 +176,13 @@ def mean_activations(
     n_positions: int,
     batch_size: int = 8,
     progress: bool = False,
-) -> torch.Tensor:
-    """Mean resid_pre activation at the last ``n_positions`` tokens for every layer.
+    max_samples: int = 256,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return ``(mean_acts, sample_acts_fp16)`` at the last ``n_positions`` tokens for every layer.
 
-    Returns a float32 tensor of shape ``(n_positions, n_layers, d_model)``.
-    Relies on left padding, so the post-instruction tokens are the last tokens of each row.
+    ``mean_acts`` has shape ``(n_positions, n_layers, d_model)`` (float32).
+    ``sample_acts_fp16`` has shape ``(min(N, max_samples), n_positions, n_layers, d_model)`` (float16)
+    for computing Fisher linear separability without a second forward pass.
     """
     if tokenizer.padding_side != "left":
         raise ValueError("Tokenizer padding_side must be 'left'")
@@ -192,6 +194,8 @@ def mean_activations(
         for i, layer in enumerate(layers)
     ]
     total: torch.Tensor | None = None
+    samples: list[torch.Tensor] = []
+    stored = 0
     count = 0
     batches = range(0, len(prompts), batch_size)
     if progress:
@@ -211,31 +215,71 @@ def mean_activations(
             base = model.get_decoder() if hasattr(model, "get_decoder") else model
             base(**enc, use_cache=False)
             acts = torch.stack([store[i] for i in range(len(layers))], dim=0)  # (L, B, P, D)
-            summed = acts.sum(dim=1).permute(1, 0, 2).cpu()  # (P, L, D)
+            summed = acts.sum(dim=1).permute(1, 0, 2)  # (P, L, D)
             total = summed if total is None else total + summed
+            if stored < max_samples:
+                take = min(acts.shape[1], max_samples - stored)
+                samples.append(acts[:, :take].permute(1, 2, 0, 3).to(torch.float16))  # (B, P, L, D)
+                stored += take
             count += len(batch)
     finally:
         for h in handles:
             h.remove()
     if total is None:
         raise ValueError("Empty prompt list")
-    return total / count
+    return total / count, (torch.cat(samples, dim=0) if samples else torch.empty(0))
+
+
+@torch.no_grad()
+def mean_activations(
+    model: nn.Module,
+    tokenizer,
+    prompts: Sequence[str],
+    fmt: Callable[[str], str],
+    n_positions: int,
+    batch_size: int = 8,
+    progress: bool = False,
+) -> torch.Tensor:
+    """Mean resid_pre activation at the last ``n_positions`` tokens for every layer."""
+    mean, _ = _collect_activations(
+        model, tokenizer, prompts, fmt, n_positions, batch_size, progress, max_samples=0
+    )
+    return mean
+
+
+def fisher_separability(
+    refused_samples: torch.Tensor,
+    answered_samples: torch.Tensor,
+    candidates: torch.Tensor,
+) -> torch.Tensor:
+    """Fisher signal-to-noise ratio of projections onto each candidate direction ``(P, L)``.
+
+    ``samples`` have shape ``(N, P, L, D)``; ``candidates`` has shape ``(P, L, D)``.
+    Higher values indicate cleaner separation (larger margin, tighter within-class variance).
+    """
+    units = F.normalize(candidates.float(), dim=-1)  # (P, L, D)
+    proj_r = torch.einsum("npld,pld->npl", refused_samples.float(), units)
+    proj_a = torch.einsum("npld,pld->npl", answered_samples.float(), units)
+    diff_sq = (proj_r.mean(dim=0) - proj_a.mean(dim=0)).pow(2)
+    var_sum = proj_r.var(dim=0, unbiased=False) + proj_a.var(dim=0, unbiased=False) + 1e-6
+    return diff_sq / var_sum
 
 
 def select_site(
-    cosine: torch.Tensor,
-    layer_range: tuple[float, float] = (0.2, 0.8),
+    score: torch.Tensor,
+    layer_range: tuple[float, float] = (0.3, 0.65),
     position: str | int = "auto",
     layer: str | int = "auto",
+    *,
+    higher_is_better: bool = False,
 ) -> tuple[int, int]:
-    """Pick (position, layer) with the lowest refused/answered cosine similarity.
+    """Pick ``(position, layer)`` optimizing ``score`` inside ``layer_range``.
 
-    ``layer_range`` is a fraction band of the model depth that is searched when
-    ``layer='auto'``. ``position`` is an index into the post-instruction positions
-    (``-1`` = last token) or ``'auto'``.
+    By default minimizes ``score`` (e.g. cosine similarity); pass ``higher_is_better=True``
+    for Fisher separability.
     """
-    n_pos, n_layers = cosine.shape
-    masked = cosine.clone()
+    n_pos, n_layers = score.shape
+    masked = (-score if higher_is_better else score).clone()
     if layer == "auto":
         lo = int(layer_range[0] * n_layers)
         hi = max(lo + 1, int(round(layer_range[1] * n_layers)))
@@ -265,7 +309,8 @@ def extract_refusal_direction(
     batch_size: int = 8,
     layer: str | int = "auto",
     position: str | int = "auto",
-    layer_range: tuple[float, float] = (0.2, 0.8),
+    layer_range: tuple[float, float] = (0.3, 0.65),
+    selection: str = "fisher",
     skip_thinking_tokens: bool = True,
     model_name: str = "",
     progress: bool = False,
@@ -273,16 +318,31 @@ def extract_refusal_direction(
     """Compute the refusal direction from two prompt sets. No training involved.
 
     ``refused_prompts`` are instructions the model declines; ``answered_prompts`` are
-    ordinary instructions it complies with.
+    ordinary instructions it complies with. ``selection='fisher'`` (default) picks the
+    ``(position, layer)`` with maximum Fisher linear separability inside ``layer_range``
+    (default ``0.3..0.65``, the causal decision band); ``selection='cosine'`` uses lowest
+    mean cosine similarity.
     """
     fmt = chat_formatter(tokenizer, system_prompt, enable_thinking=enable_thinking)
     n_pos = count_post_instruction_tokens(tokenizer, fmt)
-    mu_refused = mean_activations(model, tokenizer, refused_prompts, fmt, n_pos, batch_size, progress)
-    mu_answered = mean_activations(model, tokenizer, answered_prompts, fmt, n_pos, batch_size, progress)
+    use_fisher = selection == "fisher"
+    max_s = 256 if use_fisher else 0
+    mu_refused, samp_ref = _collect_activations(
+        model, tokenizer, refused_prompts, fmt, n_pos, batch_size, progress, max_samples=max_s
+    )
+    mu_answered, samp_ans = _collect_activations(
+        model, tokenizer, answered_prompts, fmt, n_pos, batch_size, progress, max_samples=max_s
+    )
 
     candidates = mu_refused - mu_answered  # (P, L, D)
     cosine = F.cosine_similarity(mu_refused, mu_answered, dim=-1)  # (P, L)
-    cosine_for_select = cosine.clone()
+    if use_fisher:
+        score = fisher_separability(samp_ref, samp_ans, candidates)
+        higher = True
+    else:
+        score = cosine.clone()
+        higher = False
+
     if skip_thinking_tokens and position == "auto":
         from .steering import find_thinking_delimiter_ids
 
@@ -294,8 +354,9 @@ def extract_refusal_direction(
             if non_delim:
                 for i, tid in enumerate(suffix_ids):
                     if tid in skip_ids:
-                        cosine_for_select[i, :] = float("inf")
-    pos, lay = select_site(cosine_for_select, layer_range, position, layer)
+                        score[i, :] = float("-inf") if higher else float("inf")
+
+    pos, lay = select_site(score, layer_range, position, layer, higher_is_better=higher)
     raw = candidates[pos, lay]
     norm = float(raw.norm())
     condition_center = 0.5 * (mu_refused[pos, lay] + mu_answered[pos, lay])
@@ -313,6 +374,8 @@ def extract_refusal_direction(
             "n_answered": len(answered_prompts),
             "n_post_instruction_tokens": n_pos,
             "layer_range": list(layer_range),
+            "selection": selection,
+            "fisher_score": round(float(score[pos, lay]), 4) if use_fisher else None,
             "system_prompt": system_prompt,
             "enable_thinking": enable_thinking,
         },

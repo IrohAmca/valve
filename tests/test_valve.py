@@ -29,10 +29,10 @@ def test_direction_shape_and_selection(tiny, direction):
     assert direction.direction.shape == (model.config.hidden_size,)
     assert torch.isclose(direction.direction.norm(), torch.tensor(1.0), atol=1e-5)
     assert direction.cosine.shape == (13, n_layers)
-    lo, hi = int(0.2 * n_layers), round(0.8 * n_layers)
+    lo, hi = int(0.3 * n_layers), round(0.65 * n_layers)
     assert lo <= direction.layer < hi
-    # Selected site has the lowest cosine inside the band.
-    assert direction.cosine[direction.position, direction.layer] == direction.cosine[:, lo:hi].min()
+    assert direction.meta.get("selection") == "fisher"
+    assert direction.meta.get("fisher_score") is not None
 
 
 def test_direction_matches_manual_mean_difference(tiny, direction):
@@ -102,15 +102,10 @@ def test_boost_moves_toward_refusal_direction(tiny, direction):
     p0 = proj(0.0, clamp_positive=False)
     p_half = proj(0.5, clamp_positive=False)
     p1 = proj(1.0, clamp_positive=False)
-    assert p0 < p_half < p1
+    p_neg = proj(-1.0)
+    assert p_neg < p0 < p_half < p1
     assert p1 - p0 == pytest.approx(direction.norm, rel=1e-3)
-
-    # Default negative steering (aligned-band directional ablation) zeroes projection at target layer.
-    assert proj(-1.0, layer_idx=target) == pytest.approx(0.0, abs=1e-4)
-
-    # Single-layer subtraction mode still works when ablate_all_layers=False.
-    p_sub = proj(-1.0, ablate_all_layers=False)
-    assert p0 - p_sub == pytest.approx(direction.norm, rel=1e-3)
+    assert p0 - p_neg == pytest.approx(direction.norm, rel=1e-3)
 
 
 def test_hook_removed_after_context(tiny, direction):
@@ -198,7 +193,6 @@ def test_conditional_steering_gates_positive_only(tiny, direction):
         conditional=True,
         condition_threshold=0.0,
         clamp_positive=False,
-        ablate_all_layers=False,
     )
     center = direction.condition_center
 

@@ -35,17 +35,16 @@ class DataConfig:
 class ExtractionConfig:
     layer: str | int = "auto"
     position: str | int = "auto"
-    layer_range: tuple[float, float] = (0.2, 0.8)
+    layer_range: tuple[float, float] = (0.3, 0.65)
+    selection: str = "fisher"
     batch_size: int = 8
 
 
 @dataclass
 class SteeringConfig:
-    strength: float = 0.0  # -1 = directional ablation, 0 = baseline model, 1 = strongest refusal
-    conditional: bool = False  # if true, only apply positive strength when harmfulness condition triggers
+    strength: float = 0.0  # -1 = steer away from refusal, 0 = baseline model, 1 = strongest refusal
+    conditional: bool = False  # if true, only apply positive strength when condition triggers
     condition_threshold: float = 0.0
-    ablate_all_layers: bool = True  # aligned-band per-layer orthogonal ablation for negative strength
-    ablate_min_cosine: float = 0.4  # min cosine with selected direction to include a layer in ablation band
     clamp_positive: bool = True  # cap positive additions at mean refusal projection
     prefill_only_positive: bool = True  # apply positive addition only on prompt prefill (prevents decode stutter)
     skip_thinking_tokens: bool = True  # skip <think>/</think> delimiters during steering
@@ -54,8 +53,6 @@ class SteeringConfig:
         self.strength = validate_strength(self.strength)
         self.conditional = bool(self.conditional)
         self.condition_threshold = validate_threshold(self.condition_threshold)
-        self.ablate_all_layers = bool(self.ablate_all_layers)
-        self.ablate_min_cosine = float(self.ablate_min_cosine)
         self.clamp_positive = bool(self.clamp_positive)
         self.prefill_only_positive = bool(self.prefill_only_positive)
         self.skip_thinking_tokens = bool(self.skip_thinking_tokens)

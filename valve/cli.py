@@ -47,6 +47,7 @@ def cmd_extract(cfg: ValveConfig, model=None, tok=None):
         layer=e.layer,
         position=e.position,
         layer_range=e.layer_range,
+        selection=e.selection,
         model_name=cfg.model.name,
         progress=True,
     )
@@ -104,8 +105,6 @@ def cmd_chat(cfg: ValveConfig, strength: float | None = None, conditional: bool 
         cfg.steering.strength if strength is None else strength,
         conditional=cfg.steering.conditional if conditional is None else conditional,
         condition_threshold=cfg.steering.condition_threshold,
-        ablate_all_layers=cfg.steering.ablate_all_layers,
-        ablate_min_cosine=cfg.steering.ablate_min_cosine,
         clamp_positive=cfg.steering.clamp_positive,
         prefill_only_positive=cfg.steering.prefill_only_positive,
         tokenizer=tok,

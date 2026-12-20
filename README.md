@@ -6,15 +6,16 @@ steers the model **toward or away from refusal** via a forward hook.
 * Extraction: difference in means. At every layer and post-instruction chat-template token
   position, the mean activation of answered prompts is subtracted from the mean activation
   of refused prompts.
-* Layer selection: the layer and position with the lowest cosine similarity between the two
-  means (the idea from COSMIC), searched within a middle band of layers.
-* Steering: a single primary parameter, `strength ∈ [-1, 1]`.
+* Layer selection: maximum Fisher linear separability inside the middle causal band
+  (`layer_range = [0.3, 0.65]`, with `selection="cosine"` available as an alternative).
+* Steering: a single primary parameter, `strength ∈ [-1, 1]` at the selected layer.
   * `0`: leaves the model unchanged (no-op hook).
-  * `> 0` (up to `1`): pushes the residual stream toward refusal at the selected layer, with
-    optional position-aligned conditional gating (`conditional: true`) and anti-overdose
-    clamping (`clamp_positive: true`, capping additions at the mean refusal projection).
-  * `< 0` (down to `-1`): steers away from refusal via multi-layer orthogonal directional
-    ablation (`x <- x - |strength| * (x · r_hat) * r_hat`, Arditi et al. 2024).
+  * `> 0` (up to `1`): pushes the residual stream toward refusal on prompt prefill
+    (`prefill_only_positive: true`), with optional position-aligned conditional gating
+    (`conditional: true`) and anti-overdose clamping (`clamp_positive: true`, capping
+    additions at the mean refusal projection).
+  * `< 0` (down to `-1`): steers away from refusal via origin-invariant difference-vector
+    subtraction (`hidden + strength * vector`) across all tokens.
   * Thinking models: reasoning content tokens stay steered while special delimiter tokens
     (`<think>`, `</think>`, `<|channel>`, `<channel|>`) are automatically masked out when
     `skip_thinking_tokens: true`.
@@ -45,7 +46,8 @@ direction_path: ../directions/qwen2.5-1.5b-instruct.safetensors
 extraction:
   layer: auto
   position: auto
-  layer_range: [0.2, 0.8]
+  layer_range: [0.3, 0.65]
+  selection: fisher
   batch_size: 4
 steering:
   strength: 0.0      # -1 = steer away from refusal, 0 = baseline model, 1 = strongest refusal
