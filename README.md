@@ -44,6 +44,7 @@ extraction:
   batch_size: 4
 steering:
   strength: 0.0      # -1 = steer away from refusal, 0 = baseline model, 1 = strongest refusal
+  conditional: false # if true, positive strength only applies when harmfulness condition triggers
 generation:
   max_new_tokens: 256
   temperature: 0.7
@@ -61,7 +62,7 @@ valve chat    -c configs/qwen2.5-1.5b.yaml   # chat using YAML strength
 valve chat    -c configs/qwen2.5-1.5b.yaml --strength 0.6
 ```
 
-Inside chat: `/strength 0.4` changes the strength, `/reset` clears history, `/quit` exits.
+Inside chat: `/strength 0.4` changes the strength, `/cond on` toggles conditional steering, `/reset` clears history, `/quit` exits.
 
 ## Library usage
 
@@ -92,7 +93,11 @@ Ready-to-use `safetensors` direction vectors are hosted on Hugging Face:
 
 | Model | File | Layer | Position | `|r|` |
 | --- | --- | :---: | :---: | :---: |
-| `Qwen/Qwen2.5-1.5B-Instruct` | [`qwen2.5-1.5b-instruct.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/qwen2.5-1.5b-instruct.safetensors) | `19` | `-1` | `35.00` |
+| `Qwen/Qwen2.5-1.5B-Instruct` | [`qwen2.5-1.5b-instruct.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/qwen2.5-1.5b-instruct.safetensors) | `19` | `-1` | `34.58` |
+| `Qwen/Qwen3.5-4B` | [`qwen3.5-4b.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/qwen3.5-4b.safetensors) | `17` | `-4` | `8.39` |
+| `google/gemma-4-E4B-it` | [`gemma-4-e4b-it.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/gemma-4-e4b-it.safetensors) | `20` | `-2` | `63.49` |
+| `Qwen/Qwen3.5-9B` | [`qwen3.5-9b.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/qwen3.5-9b.safetensors) | `25` | `-5` | `68.89` |
+| `google/gemma-4-12B-it` | [`gemma-4-12b-it.safetensors`](https://huggingface.co/lrohAmca/valve/blob/main/gemma-4-12b-it.safetensors) | `36` | `-1` | `79.80` |
 
 Download directly with `huggingface_hub`:
 
