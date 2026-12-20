@@ -124,6 +124,10 @@ tokenizer. They verify that the extracted direction matches manual difference-in
 in the expected direction, hooks are removed on context exit, and values outside `[-1, 1]`
 are rejected.
 
+## Purpose & Responsible Use
+
+Valve is built strictly for **mechanistic interpretability (MI)** research and activation-steering experimentation. Modifying a model's refusal behavior can reduce or bypass built-in safety guardrails; **the user assumes full responsibility for any outputs, downstream deployments, or misuse of steered models.**
+
 ## Prior work
 
 * **IBM CAST / activation-steering**: Lee et al., *Programming Refusal with Conditional
