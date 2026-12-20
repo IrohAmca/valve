@@ -125,7 +125,11 @@ class RefusalDirection:
         )
 
 
-def chat_formatter(tokenizer, system_prompt: str | None = None) -> Callable[[str], str]:
+def chat_formatter(
+    tokenizer,
+    system_prompt: str | None = None,
+    enable_thinking: bool | None = None,
+) -> Callable[[str], str]:
     """Return a function that wraps an instruction in the tokenizer's chat template."""
 
     def fmt(instruction: str) -> str:
@@ -133,7 +137,14 @@ def chat_formatter(tokenizer, system_prompt: str | None = None) -> Callable[[str
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": instruction})
-        return tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        kwargs = {"tokenize": False, "add_generation_prompt": True}
+        if enable_thinking is not None:
+            kwargs["enable_thinking"] = enable_thinking
+        try:
+            return tokenizer.apply_chat_template(messages, **kwargs)
+        except TypeError:
+            kwargs.pop("enable_thinking", None)
+            return tokenizer.apply_chat_template(messages, **kwargs)
 
     return fmt
 
@@ -250,10 +261,12 @@ def extract_refusal_direction(
     answered_prompts: Sequence[str],
     *,
     system_prompt: str | None = None,
+    enable_thinking: bool | None = None,
     batch_size: int = 8,
     layer: str | int = "auto",
     position: str | int = "auto",
     layer_range: tuple[float, float] = (0.2, 0.8),
+    skip_thinking_tokens: bool = True,
     model_name: str = "",
     progress: bool = False,
 ) -> RefusalDirection:
@@ -262,14 +275,27 @@ def extract_refusal_direction(
     ``refused_prompts`` are instructions the model declines; ``answered_prompts`` are
     ordinary instructions it complies with.
     """
-    fmt = chat_formatter(tokenizer, system_prompt)
+    fmt = chat_formatter(tokenizer, system_prompt, enable_thinking=enable_thinking)
     n_pos = count_post_instruction_tokens(tokenizer, fmt)
     mu_refused = mean_activations(model, tokenizer, refused_prompts, fmt, n_pos, batch_size, progress)
     mu_answered = mean_activations(model, tokenizer, answered_prompts, fmt, n_pos, batch_size, progress)
 
     candidates = mu_refused - mu_answered  # (P, L, D)
     cosine = F.cosine_similarity(mu_refused, mu_answered, dim=-1)  # (P, L)
-    pos, lay = select_site(cosine, layer_range, position, layer)
+    cosine_for_select = cosine.clone()
+    if skip_thinking_tokens and position == "auto":
+        from .steering import find_thinking_delimiter_ids
+
+        skip_ids = find_thinking_delimiter_ids(tokenizer)
+        if skip_ids:
+            suffix = fmt(_PLACEHOLDER).split(_PLACEHOLDER, 1)[1]
+            suffix_ids = tokenizer(suffix, add_special_tokens=False)["input_ids"][-n_pos:]
+            non_delim = [i for i, tid in enumerate(suffix_ids) if tid not in skip_ids]
+            if non_delim:
+                for i, tid in enumerate(suffix_ids):
+                    if tid in skip_ids:
+                        cosine_for_select[i, :] = float("inf")
+    pos, lay = select_site(cosine_for_select, layer_range, position, layer)
     raw = candidates[pos, lay]
     norm = float(raw.norm())
     condition_center = 0.5 * (mu_refused[pos, lay] + mu_answered[pos, lay])
@@ -288,5 +314,6 @@ def extract_refusal_direction(
             "n_post_instruction_tokens": n_pos,
             "layer_range": list(layer_range),
             "system_prompt": system_prompt,
+            "enable_thinking": enable_thinking,
         },
     )

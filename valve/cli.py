@@ -42,6 +42,7 @@ def cmd_extract(cfg: ValveConfig, model=None, tok=None):
         ref_train,
         ans_train,
         system_prompt=cfg.generation.system_prompt,
+        enable_thinking=cfg.generation.enable_thinking,
         batch_size=e.batch_size,
         layer=e.layer,
         position=e.position,
@@ -103,6 +104,10 @@ def cmd_chat(cfg: ValveConfig, strength: float | None = None, conditional: bool 
         cfg.steering.strength if strength is None else strength,
         conditional=cfg.steering.conditional if conditional is None else conditional,
         condition_threshold=cfg.steering.condition_threshold,
+        ablate_all_layers=cfg.steering.ablate_all_layers,
+        clamp_positive=cfg.steering.clamp_positive,
+        tokenizer=tok,
+        skip_thinking_tokens=cfg.steering.skip_thinking_tokens,
     )
     booster.attach()
     g = cfg.generation

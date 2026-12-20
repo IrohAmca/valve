@@ -41,14 +41,20 @@ class ExtractionConfig:
 
 @dataclass
 class SteeringConfig:
-    strength: float = 0.0  # -1 = steer away from refusal, 0 = baseline model, 1 = strongest refusal
+    strength: float = 0.0  # -1 = directional ablation, 0 = baseline model, 1 = strongest refusal
     conditional: bool = False  # if true, only apply positive strength when harmfulness condition triggers
     condition_threshold: float = 0.0
+    ablate_all_layers: bool = True  # multi-layer orthogonal ablation for negative strength
+    clamp_positive: bool = True  # cap positive additions at mean refusal projection
+    skip_thinking_tokens: bool = True  # skip <think>/</think> delimiters during steering
 
     def __post_init__(self) -> None:
         self.strength = validate_strength(self.strength)
         self.conditional = bool(self.conditional)
         self.condition_threshold = validate_threshold(self.condition_threshold)
+        self.ablate_all_layers = bool(self.ablate_all_layers)
+        self.clamp_positive = bool(self.clamp_positive)
+        self.skip_thinking_tokens = bool(self.skip_thinking_tokens)
 
 
 @dataclass
@@ -57,6 +63,7 @@ class GenerationConfig:
     temperature: float = 0.7
     top_p: float = 0.9
     system_prompt: str | None = None
+    enable_thinking: bool | None = None
 
 
 @dataclass

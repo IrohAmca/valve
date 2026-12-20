@@ -8,11 +8,16 @@ steers the model **toward or away from refusal** via a forward hook.
   of refused prompts.
 * Layer selection: the layer and position with the lowest cosine similarity between the two
   means (the idea from COSMIC), searched within a middle band of layers.
-* Steering: a single parameter, `strength ∈ [-1, 1]`.
+* Steering: a single primary parameter, `strength ∈ [-1, 1]`.
   * `0`: leaves the model unchanged (no-op hook).
-  * `> 0` (up to `1`): adds the refusal vector to the residual stream at the selected layer (increases refusal).
-  * `< 0` (down to `-1`): subtracts the refusal vector from the residual stream at the selected layer (moves away from refusal).
-  * Values in between scale linearly.
+  * `> 0` (up to `1`): pushes the residual stream toward refusal at the selected layer, with
+    optional position-aligned conditional gating (`conditional: true`) and anti-overdose
+    clamping (`clamp_positive: true`, capping additions at the mean refusal projection).
+  * `< 0` (down to `-1`): steers away from refusal via multi-layer orthogonal directional
+    ablation (`x <- x - |strength| * (x · r_hat) * r_hat`, Arditi et al. 2024).
+  * Thinking models: reasoning content tokens stay steered while special delimiter tokens
+    (`<think>`, `</think>`, `<|channel>`, `<channel|>`) are automatically masked out when
+    `skip_thinking_tokens: true`.
 
 ## Installation
 

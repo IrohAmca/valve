@@ -72,8 +72,18 @@ def refusal_rate(
     strength: float,
     max_new_tokens: int = 48,
     batch_size: int = 8,
+    *,
+    conditional: bool = False,
+    condition_threshold: float = 0.0,
 ) -> tuple[float, list[str]]:
-    """Fraction of ``prompts`` refused when the refusal boost is set to ``strength``."""
-    with boost_refusal(model, direction, strength):
+    """Fraction of ``prompts`` refused when steering is set to ``strength``."""
+    with boost_refusal(
+        model,
+        direction,
+        strength,
+        conditional=conditional,
+        condition_threshold=condition_threshold,
+        tokenizer=tokenizer,
+    ):
         texts = generate(model, tokenizer, prompts, max_new_tokens, batch_size=batch_size)
     return sum(is_refusal(t) for t in texts) / max(len(texts), 1), texts

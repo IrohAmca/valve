@@ -83,13 +83,13 @@ def test_boost_moves_toward_refusal_direction(tiny, direction):
     enc = tok(chat_formatter(tok)("hello"), return_tensors="pt", add_special_tokens=False)
     target = direction.layer
 
-    def proj(strength):
+    def proj(strength, layer_idx=target, **kwargs):
         seen = {}
-        layer = model.model.layers[target]
-        def probe(module, args, kwargs):
-            seen["h"] = (args[0] if args else kwargs["hidden_states"]).clone()
+        layer = model.model.layers[layer_idx]
+        def probe(module, args, kwargs_h):
+            seen["h"] = (args[0] if args else kwargs_h["hidden_states"]).clone()
 
-        with boost_refusal(model, direction, strength):
+        with boost_refusal(model, direction, strength, **kwargs):
             h = layer.register_forward_pre_hook(probe, with_kwargs=True)
             try:
                 with torch.no_grad():
@@ -98,11 +98,20 @@ def test_boost_moves_toward_refusal_direction(tiny, direction):
                 h.remove()
         return (seen["h"][0, -1] @ direction.direction).item()
 
-    # Our probe hook is registered after the booster, so it sees the boosted input.
-    p_neg, p0, p_half, p1 = proj(-1.0), proj(0.0), proj(0.5), proj(1.0)
-    assert p_neg < p0 < p_half < p1
+    # Unclamped positive steering scales linearly by direction.norm.
+    p0 = proj(0.0, clamp_positive=False)
+    p_half = proj(0.5, clamp_positive=False)
+    p1 = proj(1.0, clamp_positive=False)
+    assert p0 < p_half < p1
     assert p1 - p0 == pytest.approx(direction.norm, rel=1e-3)
-    assert p0 - p_neg == pytest.approx(direction.norm, rel=1e-3)
+
+    # Default negative steering (multi-layer directional ablation) zeroes projection at every layer.
+    for lay in (0, target, len(model.model.layers) - 1):
+        assert proj(-1.0, layer_idx=lay) == pytest.approx(0.0, abs=1e-4)
+
+    # Single-layer subtraction mode still works when ablate_all_layers=False.
+    p_sub = proj(-1.0, ablate_all_layers=False)
+    assert p0 - p_sub == pytest.approx(direction.norm, rel=1e-3)
 
 
 def test_hook_removed_after_context(tiny, direction):
@@ -183,13 +192,21 @@ def test_select_site_explicit_layer():
 
 def test_conditional_steering_gates_positive_only(tiny, direction):
     model, _ = tiny
-    booster = RefusalBooster(model, direction, strength=1.0, conditional=True, condition_threshold=0.0)
+    booster = RefusalBooster(
+        model,
+        direction,
+        strength=1.0,
+        conditional=True,
+        condition_threshold=0.0,
+        clamp_positive=False,
+        ablate_all_layers=False,
+    )
     center = direction.condition_center
 
     # Hidden state aligned with +direction relative to condition_center -> steered
-    h_harmful = (center + 2.0 * direction.direction).view(1, 1, -1).repeat(1, 3, 1)
+    h_harmful = (center + 2.0 * direction.direction).view(1, 1, -1).repeat(1, 16, 1)
     # Hidden state aligned with -direction relative to condition_center -> untouched
-    h_safe = (center - 2.0 * direction.direction).view(1, 1, -1).repeat(1, 3, 1)
+    h_safe = (center - 2.0 * direction.direction).view(1, 1, -1).repeat(1, 16, 1)
 
     delta_harmful = booster._delta(h_harmful)
     delta_safe = booster._delta(h_safe)
@@ -200,3 +217,61 @@ def test_conditional_steering_gates_positive_only(tiny, direction):
     booster.set_strength(-0.5)
     delta_neg = booster._delta(h_safe)
     assert torch.allclose(delta_neg, (-0.5 * direction.vector).view(1, 1, -1))
+
+
+def test_clamp_positive_prevents_overdose(tiny, direction):
+    model, _ = tiny
+    booster = RefusalBooster(model, direction, strength=1.0, conditional=False, clamp_positive=True)
+    center = direction.condition_center
+
+    # Already at refusal mean (center + 0.5 * vector): headroom is 0 -> no overdose
+    h_already_refusing = (center + 0.5 * direction.vector).view(1, 1, -1).repeat(1, 3, 1)
+    assert torch.allclose(booster._delta(h_already_refusing), torch.zeros_like(h_already_refusing), atol=1e-5)
+
+    # Below refusal mean by 0.4 * norm: receives only the 0.4 * norm deficit
+    h_borderline = (center + 0.1 * direction.vector).view(1, 1, -1).repeat(1, 3, 1)
+    expected = (0.4 * direction.vector).view(1, 1, -1).expand_as(h_borderline)
+    assert torch.allclose(booster._delta(h_borderline), expected, atol=1e-4)
+
+
+def test_position_aligned_condition_and_delimiter_skip(tiny, direction):
+    model, _ = tiny
+
+    # Create a direction whose extraction position is -3 (not -1)
+    d_shifted = RefusalDirection(
+        direction=direction.direction,
+        norm=direction.norm,
+        layer=direction.layer,
+        position=-3,
+        cosine=direction.cosine,
+        candidates=direction.candidates,
+        condition_center=direction.condition_center,
+    )
+
+    class _FakeTok:
+        def get_vocab(self):
+            return {"<think>": 7, "</think>": 8, "hi": 9}
+
+    booster = RefusalBooster(
+        model,
+        d_shifted,
+        strength=1.0,
+        conditional=True,
+        clamp_positive=False,
+        tokenizer=_FakeTok(),
+        skip_thinking_tokens=True,
+    )
+    center = d_shifted.condition_center
+    # Seq len 4: pos -3 (idx 1) is harmful (+), pos -1 (idx 3) is safe (-).
+    # Condition MUST read idx -3 and therefore trigger!
+    h = (center - 2.0 * d_shifted.direction).view(1, 1, -1).repeat(1, 4, 1)
+    h[0, -3] = center + 2.0 * d_shifted.direction
+
+    # Simulate input_ids with <think> at idx 2 and </think> at idx 3
+    booster._input_hook(model, (), {"input_ids": torch.tensor([[9, 9, 7, 8]])})
+    delta = booster._delta(h)
+    # Non-delimiter tokens (0, 1) steered; delimiter tokens (2, 3) masked to 0
+    assert torch.allclose(delta[0, 0], d_shifted.vector)
+    assert torch.allclose(delta[0, 1], d_shifted.vector)
+    assert torch.all(delta[0, 2] == 0)
+    assert torch.all(delta[0, 3] == 0)
